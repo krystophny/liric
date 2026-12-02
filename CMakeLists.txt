@@ -343,30 +343,9 @@ set(LIRIC_LIB_SOURCES
     src/platform/platform_os.c
     src/runtime_archive.c
 )
-set(LIRIC_PLATFORM_ASM_SOURCES "")
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64")
-    list(APPEND LIRIC_PLATFORM_ASM_SOURCES
-        src/platform/platform_intrinsic_stubs_x86_64_linux.S)
-endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-    list(APPEND LIRIC_PLATFORM_ASM_SOURCES
-        src/platform/platform_intrinsic_stubs_aarch64_linux.S)
-endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "riscv64")
-    list(APPEND LIRIC_PLATFORM_ASM_SOURCES
-        src/platform/platform_intrinsic_stubs_riscv64_linux.S)
-endif()
-if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
-    list(APPEND LIRIC_PLATFORM_ASM_SOURCES
-        src/platform/platform_intrinsic_stubs_aarch64_darwin.S)
-endif()
-
-add_library(liric STATIC ${LIRIC_LIB_SOURCES} ${LIRIC_PLATFORM_ASM_SOURCES})
+add_library(liric STATIC ${LIRIC_LIB_SOURCES})
 target_include_directories(liric PUBLIC include)
 target_include_directories(liric PRIVATE src)
-if(WIN32)
-    target_compile_definitions(liric PRIVATE LR_PLATFORM_SKIP_HOST_BLOB_CHECK=1)
-endif()
 # Embed OpenLibm objects into libliric.a
 target_sources(liric PRIVATE ${OPENLIBM_ALL_SOURCES})
 set_source_files_properties(${OPENLIBM_ALL_SOURCES} TARGET_DIRECTORY liric
@@ -397,12 +376,9 @@ endif()
 # Build a second library without the real LLVM backend for downstream consumers
 # (e.g. lfortran WITH_LIRIC) that must not link libLLVM.
 if(WITH_REAL_LLVM_BACKEND)
-    add_library(liric_nollvm STATIC ${LIRIC_LIB_SOURCES} ${LIRIC_PLATFORM_ASM_SOURCES})
+    add_library(liric_nollvm STATIC ${LIRIC_LIB_SOURCES})
     target_include_directories(liric_nollvm PUBLIC include)
     target_include_directories(liric_nollvm PRIVATE src)
-    if(WIN32)
-        target_compile_definitions(liric_nollvm PRIVATE LR_PLATFORM_SKIP_HOST_BLOB_CHECK=1)
-    endif()
     target_sources(liric_nollvm PRIVATE ${OPENLIBM_ALL_SOURCES})
     set_source_files_properties(${OPENLIBM_ALL_SOURCES} TARGET_DIRECTORY liric_nollvm
         PROPERTIES COMPILE_OPTIONS "${OPENLIBM_COMPILE_FLAGS}"
@@ -443,6 +419,8 @@ endif()
 add_executable(liric_runtime_archive tools/liric_runtime_archive.c)
 target_link_libraries(liric_runtime_archive PRIVATE liric ${LIRIC_PLATFORM_LIBS})
 target_include_directories(liric_runtime_archive PRIVATE src)
+
+add_executable(liric_stub_blobs tools/liric_stub_blobs.c)
 
 add_custom_target(
     source_tree_purge_generated ALL
@@ -780,6 +758,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         )
     endif()
 
+    find_program(QEMU_AARCH64_EXE qemu-aarch64)
+    if(QEMU_AARCH64_EXE)
+        add_test(
+            NAME liric_cli_exe_aarch64_qemu_bitcount_intrinsics
+            COMMAND ${CMAKE_COMMAND}
+                -DCLI=$<TARGET_FILE:liric_bin>
+                -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/ll/intrinsic_obj_bitcount.ll
+                -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}/liric_cli_exe_aarch64_qemu_bitcount_intrinsics
+                -DTARGET=aarch64
+                -DQEMU=${QEMU_AARCH64_EXE}
+                -DEXPECT_RC=0
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_liric_cli_riscv_qemu_run.cmake
+        )
+    endif()
+
     add_test(
         NAME liric_cli_exe_riscv64im_rejects_fp
         COMMAND ${CMAKE_COMMAND}
@@ -788,6 +781,19 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
             -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}
             -DTARGET=riscv64im
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_liric_cli_riscv_emit_fail.cmake
+    )
+endif()
+
+find_program(LIRIC_BLOB_CLANG NAMES clang)
+if(LIRIC_BLOB_CLANG)
+    add_test(
+        NAME intrinsic_blobs_current
+        COMMAND ${CMAKE_COMMAND}
+            -DGEN=$<TARGET_FILE:liric_stub_blobs>
+            -DCLANG=${LIRIC_BLOB_CLANG}
+            -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+            -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}/intrinsic_blobs_current
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_intrinsic_blobs_current.cmake
     )
 endif()
 
