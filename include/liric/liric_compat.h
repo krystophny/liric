@@ -125,7 +125,6 @@ int lc_context_get_backend(const lc_context_t *ctx);
 enum {
     LC_BACKEND_DEFAULT = 0,
     LC_BACKEND_ISEL = 1,
-    LC_BACKEND_COPY_PATCH = 2,
     LC_BACKEND_LLVM = 3,
 };
 

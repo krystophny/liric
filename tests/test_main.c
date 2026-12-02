@@ -78,12 +78,9 @@ int test_non_host_target_fails(void);
 int test_load_missing_runtime_library_fails(void);
 int test_target_alias_arm64_resolves(void);
 int test_target_riscv64_split_resolves(void);
-int test_target_copy_patch_entrypoints_available(void);
+int test_target_streaming_entrypoints_available(void);
 int test_target_requires_full_streaming_hooks(void);
-int test_target_copy_patch_fallback_matches_isel_for_non_x86(void);
-int test_target_copy_patch_matches_isel_for_x86_streaming(void);
 int test_target_x86_streaming_hooks_isel_smoke(void);
-int test_target_x86_streaming_hooks_copy_patch_smoke(void);
 int test_target_x86_streaming_hooks_phi_smoke(void);
 int test_target_aarch64_streaming_hooks_smoke(void);
 int test_target_aarch64_streaming_fp_convert_ops(void);
@@ -220,7 +217,6 @@ int test_session_direct_llvm_mode_stream_contract(void);
 int test_session_direct_llvm_forward_ref_lookup_contract(void);
 int test_session_direct_forward_ref_lookup_contract(void);
 int test_session_direct_forward_global_lookup_contract(void);
-int test_session_direct_forward_global_lookup_contract_copy_patch(void);
 int test_session_explicit_backend_overrides_env(void);
 int test_session_stream_stencil_no_ir_fallback(void);
 int test_session_add_phi_copy_api(void);
@@ -324,15 +320,6 @@ int test_session_runtime_archive_target_mismatch_rejected(void);
 #endif
 
 #if defined(__x86_64__) || defined(_M_X64)
-int test_cp_add_i32(void);
-int test_cp_arithmetic_chain_i32(void);
-int test_cp_all_alu_ops_i64(void);
-int test_cp_shift_ops(void);
-int test_cp_sdiv_srem(void);
-int test_cp_fallback_to_isel(void);
-int test_cp_immediate_operand(void);
-int test_cp_add_ret_supernode_i32(void);
-int test_cp_add_ret_supernode_i64(void);
 #endif
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64))
@@ -406,12 +393,9 @@ int main(void) {
     RUN_TEST(test_load_missing_runtime_library_fails);
     RUN_TEST(test_target_alias_arm64_resolves);
     RUN_TEST(test_target_riscv64_split_resolves);
-    RUN_TEST(test_target_copy_patch_entrypoints_available);
+    RUN_TEST(test_target_streaming_entrypoints_available);
     RUN_TEST(test_target_requires_full_streaming_hooks);
-    RUN_TEST(test_target_copy_patch_fallback_matches_isel_for_non_x86);
-    RUN_TEST(test_target_copy_patch_matches_isel_for_x86_streaming);
     RUN_TEST(test_target_x86_streaming_hooks_isel_smoke);
-    RUN_TEST(test_target_x86_streaming_hooks_copy_patch_smoke);
     RUN_TEST(test_target_x86_streaming_hooks_phi_smoke);
     RUN_TEST(test_target_aarch64_streaming_hooks_smoke);
     RUN_TEST(test_target_aarch64_streaming_fp_convert_ops);
@@ -564,7 +548,6 @@ int main(void) {
     RUN_TEST(test_session_direct_llvm_forward_ref_lookup_contract);
     RUN_TEST(test_session_direct_forward_ref_lookup_contract);
     RUN_TEST(test_session_direct_forward_global_lookup_contract);
-    RUN_TEST(test_session_direct_forward_global_lookup_contract_copy_patch);
     RUN_TEST(test_session_explicit_backend_overrides_env);
     RUN_TEST(test_session_stream_stencil_no_ir_fallback);
     RUN_TEST(test_session_add_phi_copy_api);
@@ -678,15 +661,6 @@ int main(void) {
 
 #if defined(__x86_64__) || defined(_M_X64)
     fprintf(stderr, "\nCopy-and-patch tests:\n");
-    RUN_TEST(test_cp_add_i32);
-    RUN_TEST(test_cp_arithmetic_chain_i32);
-    RUN_TEST(test_cp_all_alu_ops_i64);
-    RUN_TEST(test_cp_shift_ops);
-    RUN_TEST(test_cp_sdiv_srem);
-    RUN_TEST(test_cp_fallback_to_isel);
-    RUN_TEST(test_cp_immediate_operand);
-    RUN_TEST(test_cp_add_ret_supernode_i32);
-    RUN_TEST(test_cp_add_ret_supernode_i64);
 #endif
 
     fprintf(stderr, "\n================\n");

@@ -84,10 +84,6 @@ static int backend_from_env(lr_backend_t *out_backend) {
         *out_backend = LR_BACKEND_ISEL;
         return 0;
     }
-    if (strcmp(mode, "copy_patch") == 0 || strcmp(mode, "stencil") == 0) {
-        *out_backend = LR_BACKEND_COPY_PATCH;
-        return 0;
-    }
     if (strcmp(mode, "llvm") == 0) {
         *out_backend = LR_BACKEND_LLVM;
         return 0;

@@ -34,7 +34,6 @@ decides how the compatibility layer routes IR:
 The backend turns IR into machine code:
 
 - `isel`: instruction selection and encoding for x86_64, aarch64 and riscv64
-- `copy_patch`: selects the same code generator as `isel`
 - `llvm`: hands the IR to LLVM ORC (requires `WITH_REAL_LLVM_BACKEND=ON`)
 
 ### Thread-local globals
@@ -50,5 +49,5 @@ Linux native executables load `libgcc_s.so.1` when TLS is used and `libgomp.so.1
 when OpenMP functions are imported. This requires those runtime libraries on the
 execution host. Native ELF TLS relocations and interoperability with compiler
 objects using native TLS are not implemented; use emulated TLS in both objects.
-The registered TLS tests cover both native compilation modes, LLVM bitcode,
+The registered TLS tests cover the native compilation mode, LLVM bitcode,
 IR serialization, separately emitted objects and a no-link OpenMP executable.

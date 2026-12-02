@@ -21,7 +21,6 @@ typedef enum lr_policy {
 
 typedef enum lr_backend {
     LR_BACKEND_ISEL = 0,
-    LR_BACKEND_COPY_PATCH = 1,
     LR_BACKEND_LLVM = 2,
 } lr_backend_t;
 
