@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-int lr_compile_mode_parse(const char *text, lr_compile_mode_t *out_mode) {
+static int lr_compile_mode_parse(const char *text, lr_compile_mode_t *out_mode) {
     if (!text || !out_mode)
         return -1;
 

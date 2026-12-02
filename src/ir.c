@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-unsigned lr_dump_flags_current = 0;
+static unsigned lr_dump_flags_current = 0;
 
 uint32_t lr_symbol_hash(const char *name) {
     uint32_t h = 2166136261u;
@@ -1339,7 +1339,7 @@ static bool ir_call_index_has_signature_conflict(
     return false;
 }
 
-void lr_module_disambiguate_local_function_collisions(lr_module_t *m) {
+static void lr_module_disambiguate_local_function_collisions(lr_module_t *m) {
     uint32_t rename_count = 0;
     uint32_t rename_cap = 0;
     lr_func_rename_entry_t *renames = NULL;
@@ -1737,7 +1737,7 @@ bool lr_aggregate_index_path(const lr_type_t *base, const uint32_t *indices,
     return true;
 }
 
-uint8_t lr_gep_index_signext_bytes(const lr_operand_t *idx_op) {
+static uint8_t lr_gep_index_signext_bytes(const lr_operand_t *idx_op) {
     if (!idx_op || !idx_op->type)
         return 0;
     switch (idx_op->type->kind) {
@@ -3249,8 +3249,8 @@ static const char *noop_cast_opcode(const lr_type_t *t) {
     }
 }
 
-void lr_dump_inst_opts(const lr_inst_t *inst, const lr_module_t *m,
-                       const lr_func_t *f, FILE *out, unsigned dump_flags) {
+static void lr_dump_inst_opts(const lr_inst_t *inst, const lr_module_t *m,
+                              const lr_func_t *f, FILE *out, unsigned dump_flags) {
     unsigned saved_dump_flags = lr_dump_flags_current;
     lr_dump_flags_current = dump_flags;
     if (!inst || !out)
@@ -4714,7 +4714,7 @@ static void lr_dump_undeclared_call_targets(const lr_module_t *m, FILE *out) {
     free(seen.items);
 }
 
-void lr_module_dump_opts(lr_module_t *m, FILE *out, unsigned dump_flags) {
+static void lr_module_dump_opts(lr_module_t *m, FILE *out, unsigned dump_flags) {
     unsigned saved_dump_flags = lr_dump_flags_current;
     lr_emission_clone_t clone = {0};
     lr_module_t *emit = m;

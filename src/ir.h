@@ -233,7 +233,6 @@ void lr_emission_clone_release(lr_emission_clone_t *clone);
 void lr_ir_set_emission_clone_failure_for_testing(bool fail);
 const char *lr_module_symbol_name(const lr_module_t *m, uint32_t id);
 lr_func_t *lr_module_lookup_function(const lr_module_t *m, const char *name);
-void lr_module_disambiguate_local_function_collisions(lr_module_t *m);
 bool lr_module_disambiguate_local_function_collisions_if_dirty(lr_module_t *m);
 
 size_t lr_type_size(const lr_type_t *t);
@@ -253,7 +252,6 @@ enum {
 bool lr_aggregate_index_path(const lr_type_t *base, const uint32_t *indices,
                              uint32_t num_indices, size_t *byte_offset_out,
                              const lr_type_t **leaf_type_out);
-uint8_t lr_gep_index_signext_bytes(const lr_operand_t *idx_op);
 bool lr_gep_analyze_step(const lr_type_t *cur_ty, bool first_index,
                          const lr_operand_t *idx_op, lr_gep_step_t *out);
 lr_operand_t lr_canonicalize_gep_index(lr_module_t *m, lr_block_t *b,
@@ -263,14 +261,11 @@ int lr_module_merge(lr_module_t *dest, lr_module_t *src);
 
 void lr_dump_func_signature(const lr_func_t *f, FILE *out);
 void lr_dump_block_label(const lr_func_t *f, const lr_block_t *b, FILE *out);
-void lr_dump_inst_opts(const lr_inst_t *inst, const lr_module_t *m,
-                       const lr_func_t *f, FILE *out, unsigned dump_flags);
 void lr_dump_global_opts(const lr_module_t *m, const lr_global_t *g, FILE *out,
                          unsigned dump_flags);
 void lr_dump_func(const lr_func_t *f, const lr_module_t *m, FILE *out);
 void lr_dump_func_opts(const lr_func_t *f, const lr_module_t *m, FILE *out,
                        unsigned dump_flags);
 void lr_module_dump(lr_module_t *m, FILE *out);
-void lr_module_dump_opts(lr_module_t *m, FILE *out, unsigned dump_flags);
 
 #endif
