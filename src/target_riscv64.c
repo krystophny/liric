@@ -18,6 +18,9 @@
 #define RV_OPCODE_JAL    0x6Fu
 #define RV_OPCODE_JALR   0x67u
 #define RV_OPCODE_OPFP   0x53u
+#define RV_OPCODE_LOAD   0x03u
+#define RV_OPCODE_STORE  0x23u
+#define RV_OPCODE_BRANCH 0x63u
 
 #define RV_FUNCT3_ADD_SUB 0x0u
 #define RV_FUNCT3_AND      0x7u
@@ -29,6 +32,7 @@
 #define RV_FUNCT3_DIVU     0x5u
 #define RV_FUNCT3_REM      0x6u
 #define RV_FUNCT3_REMU     0x7u
+#define RV_FUNCT3_D        0x3u
 
 #define RV_FUNCT7_ADD     0x00u
 #define RV_FUNCT7_SUB     0x20u
@@ -107,6 +111,17 @@ static uint32_t rv_enc_j(uint8_t rd, uint8_t opcode) {
          | (uint32_t)(opcode & 0x7Fu);
 }
 
+static uint32_t rv_enc_s(int32_t imm, uint8_t rs2, uint8_t rs1,
+                         uint8_t funct3, uint8_t opcode) {
+    uint32_t uimm = (uint32_t)imm & 0xFFFu;
+    return ((uimm >> 5) << 25)
+         | ((uint32_t)(rs2 & 0x1Fu) << 20)
+         | ((uint32_t)(rs1 & 0x1Fu) << 15)
+         | ((uint32_t)(funct3 & 0x7u) << 12)
+         | ((uimm & 0x1Fu) << 7)
+         | (uint32_t)(opcode & 0x7Fu);
+}
+
 static int rv_type_is_fp(const lr_type_t *t) {
     return t && (t->kind == LR_TYPE_FLOAT || t->kind == LR_TYPE_DOUBLE);
 }
@@ -164,6 +179,20 @@ static int rv_emit_li64(rv_emit_ctx_t *ec, uint8_t rd, uint8_t scratch, int64_t 
 
     return rv_emit32(ec, rv_enc_r(RV_FUNCT7_ADD, scratch, rd,
                                   RV_FUNCT3_ADD_SUB, rd, RV_OPCODE_OP));
+}
+
+static int rv_emit_addi(rv_emit_ctx_t *ec, uint8_t rd, uint8_t rs, int32_t imm) {
+    return rv_emit32(ec, rv_enc_i(imm, rs, RV_FUNCT3_ADD_SUB, rd, RV_OPCODE_OPIMM));
+}
+
+static int rv_emit_andi(rv_emit_ctx_t *ec, uint8_t rd, uint8_t rs, int32_t imm) {
+    return rv_emit32(ec, rv_enc_i(imm, rs, RV_FUNCT3_AND, rd, RV_OPCODE_OPIMM));
+}
+
+/* beqz rs, +8: skips the single instruction that follows. */
+static int rv_emit_beqz_skip1(rv_emit_ctx_t *ec, uint8_t rs) {
+    return rv_emit32(ec, ((uint32_t)(rs & 0x1Fu) << 15) | (4u << 8) |
+                             RV_OPCODE_BRANCH);
 }
 
 static int rv_emit_fp_move(rv_emit_ctx_t *ec, uint8_t rd, uint8_t rs, bool is_double) {
@@ -274,6 +303,7 @@ typedef struct rv_direct_ctx {
     uint32_t current_block_id;
     bool has_current_block;
     bool ra_saved;
+    bool has_frame;
     uint32_t next_vreg;
 } rv_direct_ctx_t;
 
@@ -373,6 +403,146 @@ static int rv_compile_begin_common(void **compile_ctx,
     return 0;
 }
 
+/* The first alloca saves the caller's s0 below sp and makes s0 the frame
+   pointer, so every return can drop all allocas, also dynamic ones. */
+static int rv_frame_enter(rv_direct_ctx_t *ctx) {
+    rv_emit_ctx_t *ec = &ctx->ec;
+    if (ctx->has_frame)
+        return 0;
+    if (rv_emit_addi(ec, RV_SP, RV_SP, -16) != 0 ||
+        rv_emit32(ec, rv_enc_s(0, RV_S0, RV_SP, RV_FUNCT3_D, RV_OPCODE_STORE)) != 0 ||
+        rv_emit_mv(ec, RV_S0, RV_SP) != 0)
+        return -1;
+    ctx->has_frame = true;
+    return 0;
+}
+
+static int rv_frame_leave(rv_direct_ctx_t *ctx) {
+    rv_emit_ctx_t *ec = &ctx->ec;
+    if (!ctx->has_frame)
+        return 0;
+    if (rv_emit_mv(ec, RV_SP, RV_S0) != 0 ||
+        rv_emit32(ec, rv_enc_i(0, RV_SP, RV_FUNCT3_D, RV_S0, RV_OPCODE_LOAD)) != 0)
+        return -1;
+    return rv_emit_addi(ec, RV_SP, RV_SP, 16);
+}
+
+static int rv_emit_alloca(rv_direct_ctx_t *ctx,
+                          const lr_compile_inst_desc_t *desc,
+                          const lr_operand_t *ops, uint32_t nops) {
+    rv_emit_ctx_t *ec = &ctx->ec;
+    size_t elem_sz = lr_type_size(desc->type);
+    size_t align = desc->align ? (size_t)desc->align : lr_type_align(desc->type);
+    if (elem_sz < 1)
+        elem_sz = 1;
+    if (align > 2048 || ctx->gpr_next >= sizeof(rv_gpr_tmp_pool))
+        return -1;
+    if (rv_frame_enter(ctx) != 0)
+        return -1;
+
+    if (nops == 0 || ops[0].kind == LR_VAL_IMM_I64) {
+        int64_t count = nops > 0 ? ops[0].imm_i64 : 1;
+        if (count < 1)
+            count = 1;
+        if ((uint64_t)count > (uint64_t)INT32_MAX / elem_sz)
+            return -1;
+        int64_t size = ((int64_t)elem_sz * count + 15) & ~(int64_t)15;
+        if (size <= 2048) {
+            if (rv_emit_addi(ec, RV_SP, RV_SP, (int32_t)-size) != 0)
+                return -1;
+        } else if (rv_emit_li32(ec, RV_T1, (int32_t)size) != 0 ||
+                   rv_emit32(ec, rv_enc_r(RV_FUNCT7_SUB, RV_T1, RV_SP,
+                                          RV_FUNCT3_ADD_SUB, RV_SP, RV_OPCODE_OP)) != 0) {
+            return -1;
+        }
+    } else {
+        uint8_t cnt = 0;
+        unsigned bits = ops[0].type ? (unsigned)lr_type_size(ops[0].type) * 8u : 64u;
+        if (!rv_type_is_intlike(ops[0].type) ||
+            rv_operand_gpr(ec, &ops[0], ctx->vmap, ctx->vmap_n,
+                           RV_T1, RV_T2, &cnt) != 0)
+            return -1;
+        /* The count is unsigned and may carry stale bits above its width. */
+        if (bits < 64) {
+            if (rv_emit_shift_imm(ec, RV_T1, cnt, RV_FUNCT3_SLL, (uint8_t)(64u - bits)) != 0 ||
+                rv_emit_shift_imm(ec, RV_T1, RV_T1, RV_FUNCT3_SRL_SRA, (uint8_t)(64u - bits)) != 0)
+                return -1;
+            cnt = RV_T1;
+        }
+        if (elem_sz != 1) {
+            if (!ctx->feat->ext_m ||
+                rv_emit_li64(ec, RV_T2, RV_T0, (int64_t)elem_sz) != 0 ||
+                rv_emit32(ec, rv_enc_r(RV_FUNCT7_MULDIV, RV_T2, cnt,
+                                       RV_FUNCT3_ADD_SUB, RV_T1, RV_OPCODE_OP)) != 0)
+                return -1;
+            cnt = RV_T1;
+        }
+        if (rv_emit_addi(ec, RV_T1, cnt, 15) != 0 ||
+            rv_emit_andi(ec, RV_T1, RV_T1, -16) != 0 ||
+            rv_emit32(ec, rv_enc_r(RV_FUNCT7_SUB, RV_T1, RV_SP,
+                                   RV_FUNCT3_ADD_SUB, RV_SP, RV_OPCODE_OP)) != 0)
+            return -1;
+    }
+    if (align > 16 && rv_emit_andi(ec, RV_SP, RV_SP, -(int32_t)align) != 0)
+        return -1;
+
+    uint8_t rd = rv_gpr_tmp_pool[ctx->gpr_next++];
+    if (rv_emit_mv(ec, rd, RV_SP) != 0)
+        return -1;
+    ctx->vmap[desc->dest].in_use = 1;
+    ctx->vmap[desc->dest].cls = RV_REGCLS_GPR;
+    ctx->vmap[desc->dest].reg = rd;
+    return 0;
+}
+
+/* rd = false value, then the true value replaces it unless the condition's
+   low bit is clear. */
+static int rv_emit_select(rv_direct_ctx_t *ctx,
+                          const lr_compile_inst_desc_t *desc,
+                          const lr_operand_t *ops, uint32_t nops) {
+    rv_emit_ctx_t *ec = &ctx->ec;
+    const rv_features_t *feat = ctx->feat;
+    uint8_t cond = 0, src = 0, rd = 0;
+    if (nops != 3)
+        return -1;
+    if (rv_operand_gpr(ec, &ops[0], ctx->vmap, ctx->vmap_n,
+                       RV_T0, RV_T1, &cond) != 0 ||
+        rv_emit_andi(ec, RV_T0, cond, 1) != 0)
+        return -1;
+
+    if (rv_type_is_fp(desc->type)) {
+        bool is_double = desc->type->kind == LR_TYPE_DOUBLE;
+        if ((is_double && !feat->ext_d) || ctx->fpr_next >= sizeof(rv_fpr_tmp_pool))
+            return -1;
+        rd = rv_fpr_tmp_pool[ctx->fpr_next++];
+        if (rv_operand_fpr(ec, &ops[2], ctx->vmap, ctx->vmap_n,
+                           RV_T1, RV_T2, RV_FT0, feat, &src) != 0 ||
+            rv_emit_fp_move(ec, rd, src, is_double) != 0 ||
+            rv_operand_fpr(ec, &ops[1], ctx->vmap, ctx->vmap_n,
+                           RV_T1, RV_T2, RV_FT1, feat, &src) != 0 ||
+            rv_emit_beqz_skip1(ec, RV_T0) != 0 ||
+            rv_emit_fp_move(ec, rd, src, is_double) != 0)
+            return -1;
+        ctx->vmap[desc->dest].cls = RV_REGCLS_FPR;
+    } else {
+        if (!rv_type_is_intlike(desc->type) || ctx->gpr_next >= sizeof(rv_gpr_tmp_pool))
+            return -1;
+        rd = rv_gpr_tmp_pool[ctx->gpr_next++];
+        if (rv_operand_gpr(ec, &ops[2], ctx->vmap, ctx->vmap_n,
+                           RV_T1, RV_T2, &src) != 0 ||
+            rv_emit_mv(ec, rd, src) != 0 ||
+            rv_operand_gpr(ec, &ops[1], ctx->vmap, ctx->vmap_n,
+                           RV_T1, RV_T2, &src) != 0 ||
+            rv_emit_beqz_skip1(ec, RV_T0) != 0 ||
+            rv_emit_mv(ec, rd, src) != 0)
+            return -1;
+        ctx->vmap[desc->dest].cls = RV_REGCLS_GPR;
+    }
+    ctx->vmap[desc->dest].in_use = 1;
+    ctx->vmap[desc->dest].reg = rd;
+    return 0;
+}
+
 static int rv_compile_emit(void *compile_ctx,
                            const lr_compile_inst_desc_t *desc) {
     rv_direct_ctx_t *ctx = (rv_direct_ctx_t *)compile_ctx;
@@ -396,7 +566,6 @@ static int rv_compile_emit(void *compile_ctx,
         return -1;
 
     switch (desc->op) {
-    case LR_OP_ALLOCA:
     case LR_OP_BR:
     case LR_OP_CONDBR:
     case LR_OP_EXTRACTVALUE:
@@ -409,11 +578,14 @@ static int rv_compile_emit(void *compile_ctx,
     case LR_OP_INTTOPTR:
     case LR_OP_LOAD:
     case LR_OP_PTRTOINT:
-    case LR_OP_SELECT:
     case LR_OP_STORE:
     case LR_OP_UITOFP:
     case LR_OP_UNREACHABLE:
         return RV_ERR_UNSUPPORTED_OP;
+    case LR_OP_ALLOCA:
+        return rv_emit_alloca(ctx, desc, ops, nops);
+    case LR_OP_SELECT:
+        return rv_emit_select(ctx, desc, ops, nops);
     case LR_OP_CALL: {
         if (nops < 1 || ops[0].kind != LR_VAL_GLOBAL || !ctx->mod)
             return -1;
@@ -699,6 +871,8 @@ static int rv_compile_emit(void *compile_ctx,
             if (src != RV_A0 && rv_emit_mv(ec, RV_A0, src) != 0)
                 return -1;
         }
+        if (rv_frame_leave(ctx) != 0)
+            return -1;
         if (ctx->ra_saved && rv_emit_mv(ec, RV_RA, RV_S1) != 0)
             return -1;
         if (rv_emit32(ec, rv_enc_i(0, RV_RA, 0, RV_X0, RV_OPCODE_JALR)) != 0)
@@ -706,6 +880,8 @@ static int rv_compile_emit(void *compile_ctx,
         break;
     }
     case LR_OP_RET_VOID:
+        if (rv_frame_leave(ctx) != 0)
+            return -1;
         if (ctx->ra_saved && rv_emit_mv(ec, RV_RA, RV_S1) != 0)
             return -1;
         if (rv_emit32(ec, rv_enc_i(0, RV_RA, 0, RV_X0, RV_OPCODE_JALR)) != 0)
