@@ -445,29 +445,29 @@ static uint64_t lr_intrin_fshl_i64(uint64_t a, uint64_t b, uint64_t s) {
 static uint8_t lr_intrin_fshr_i8(uint8_t a, uint8_t b, uint8_t s) {
     unsigned sh = (unsigned)s & 7u;
     if (sh == 0u)
-        return a;
-    return (uint8_t)((uint8_t)(a >> sh) | (uint8_t)(b << (8u - sh)));
+        return b;
+    return (uint8_t)((uint8_t)(b >> sh) | (uint8_t)(a << (8u - sh)));
 }
 
 static uint16_t lr_intrin_fshr_i16(uint16_t a, uint16_t b, uint16_t s) {
     unsigned sh = (unsigned)s & 15u;
     if (sh == 0u)
-        return a;
-    return (uint16_t)((uint16_t)(a >> sh) | (uint16_t)(b << (16u - sh)));
+        return b;
+    return (uint16_t)((uint16_t)(b >> sh) | (uint16_t)(a << (16u - sh)));
 }
 
 static uint32_t lr_intrin_fshr_i32(uint32_t a, uint32_t b, uint32_t s) {
     unsigned sh = s & 31u;
     if (sh == 0u)
-        return a;
-    return (a >> sh) | (b << (32u - sh));
+        return b;
+    return (b >> sh) | (a << (32u - sh));
 }
 
 static uint64_t lr_intrin_fshr_i64(uint64_t a, uint64_t b, uint64_t s) {
     unsigned sh = (unsigned)(s & 63u);
     if (sh == 0u)
-        return a;
-    return (a >> sh) | (b << (64u - sh));
+        return b;
+    return (b >> sh) | (a << (64u - sh));
 }
 
 static const char *intrinsic_libc_name_impl(const char *name) {

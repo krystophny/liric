@@ -2546,6 +2546,43 @@ int test_jit_llvm_intrinsic_extended_blob_coverage(void) {
     return 0;
 }
 
+/* The C fallbacks serve hosts without a stub blob. */
+int test_jit_llvm_intrinsic_funnel_shift_fallback(void) {
+    typedef uint8_t (*f8_t)(uint8_t, uint8_t, uint8_t);
+    typedef uint16_t (*f16_t)(uint16_t, uint16_t, uint16_t);
+    typedef uint32_t (*f32_t)(uint32_t, uint32_t, uint32_t);
+    typedef uint64_t (*f64_t)(uint64_t, uint64_t, uint64_t);
+    f8_t l8 = (f8_t)(uintptr_t)lr_platform_intrinsic_resolve_addr("llvm.fshl.i8", NULL);
+    f8_t r8 = (f8_t)(uintptr_t)lr_platform_intrinsic_resolve_addr("llvm.fshr.i8", NULL);
+    f16_t l16 = (f16_t)(uintptr_t)lr_platform_intrinsic_resolve_addr("llvm.fshl.i16", NULL);
+    f16_t r16 = (f16_t)(uintptr_t)lr_platform_intrinsic_resolve_addr("llvm.fshr.i16", NULL);
+    f32_t l32 = (f32_t)(uintptr_t)lr_platform_intrinsic_resolve_addr("llvm.fshl.i32", NULL);
+    f32_t r32 = (f32_t)(uintptr_t)lr_platform_intrinsic_resolve_addr("llvm.fshr.i32", NULL);
+    f64_t l64 = (f64_t)(uintptr_t)lr_platform_intrinsic_resolve_addr("llvm.fshl.i64", NULL);
+    f64_t r64 = (f64_t)(uintptr_t)lr_platform_intrinsic_resolve_addr("llvm.fshr.i64", NULL);
+    TEST_ASSERT(l8 && r8 && l16 && r16 && l32 && r32 && l64 && r64, "resolve");
+
+    TEST_ASSERT_EQ(l8(0x5a, 0xc3, 0), 0x5a, "fshl.i8 shift 0");
+    TEST_ASSERT_EQ(l8(0x5a, 0xc3, 11), 0xd6, "fshl.i8 shift 11");
+    TEST_ASSERT_EQ(r8(0x5a, 0xc3, 0), 0xc3, "fshr.i8 shift 0");
+    TEST_ASSERT_EQ(r8(0x5a, 0xc3, 3), 0x58, "fshr.i8 shift 3");
+    TEST_ASSERT_EQ(l16(0x1234, 0xabcd, 3), 0x91a5, "fshl.i16 shift 3");
+    TEST_ASSERT_EQ(r16(0x1234, 0xabcd, 0), 0xabcd, "fshr.i16 shift 0");
+    TEST_ASSERT_EQ(r16(0x1234, 0xabcd, 3), 0x9579, "fshr.i16 shift 3");
+    TEST_ASSERT(l32(0x12345678u, 0x9abcdef0u, 0) == 0x12345678u, "fshl.i32 shift 0");
+    TEST_ASSERT(l32(0x12345678u, 0x9abcdef0u, 8) == 0x3456789au, "fshl.i32 shift 8");
+    TEST_ASSERT(r32(0x12345678u, 0x9abcdef0u, 0) == 0x9abcdef0u, "fshr.i32 shift 0");
+    TEST_ASSERT(r32(0x12345678u, 0x9abcdef0u, 8) == 0x789abcdeu, "fshr.i32 shift 8");
+    TEST_ASSERT(r32(0x12345678u, 0x9abcdef0u, 40) == 0x789abcdeu, "fshr.i32 shift 40");
+    TEST_ASSERT(l64(0x0123456789abcdefull, 0xfedcba9876543210ull, 8) ==
+                    0x23456789abcdeffeull, "fshl.i64 shift 8");
+    TEST_ASSERT(r64(0x0123456789abcdefull, 0xfedcba9876543210ull, 0) ==
+                    0xfedcba9876543210ull, "fshr.i64 shift 0");
+    TEST_ASSERT(r64(0x0123456789abcdefull, 0xfedcba9876543210ull, 8) ==
+                    0xeffedcba98765432ull, "fshr.i64 shift 8");
+    return 0;
+}
+
 int test_jit_llvm_intrinsic_powi_f32_i32(void) {
     if (!require_intrinsic_blob("llvm.powi.f32.i32"))
         return 0;
