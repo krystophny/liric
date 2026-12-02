@@ -661,10 +661,6 @@ int main(void) {
     RUN_TEST(test_macho_exe_codesign_verify);
 #endif
 
-#if defined(__x86_64__) || defined(_M_X64)
-    fprintf(stderr, "\nCopy-and-patch tests:\n");
-#endif
-
     fprintf(stderr, "\n================\n");
     fprintf(stderr, "%d tests: %d passed, %d failed\n",
             tests_run, tests_passed, tests_failed);
