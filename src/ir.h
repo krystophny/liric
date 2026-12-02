@@ -245,6 +245,10 @@ void lr_module_disambiguate_local_function_collisions(lr_module_t *m);
 bool lr_module_disambiguate_local_function_collisions_if_dirty(lr_module_t *m);
 
 size_t lr_type_size(const lr_type_t *t);
+/* Integer width in bits; non-integer scalars report their storage width,
+   capped at 64. */
+uint8_t lr_type_int_width_bits(const lr_type_t *type);
+bool lr_call_matches_func(const lr_inst_t *inst, const lr_func_t *func);
 size_t lr_type_align(const lr_type_t *t);
 size_t lr_struct_field_offset(const lr_type_t *st, uint32_t field_idx);
 void lr_dump_named_types(const lr_module_t *m, FILE *out);

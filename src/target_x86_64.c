@@ -1,6 +1,5 @@
 #include "target_x86_64.h"
 #include "target_common.h"
-#include "target_shared.h"
 #include "objfile.h"
 #include "jit.h"
 #include <math.h>
@@ -448,33 +447,12 @@ static void emit_add_imm(x86_compile_ctx_t *ctx, uint8_t dst, int64_t imm) {
     invalidate_cached_reg(ctx, dst);
 }
 
-static bool is_symbol_defined_in_module(lr_module_t *mod, const char *name) {
-    for (lr_func_t *f = mod->first_func; f; f = f->next) {
-        if (f->first_block && strcmp(f->name, name) == 0)
-            return true;
-    }
-    for (lr_global_t *g = mod->first_global; g; g = g->next) {
-        if (!g->is_external && g->name && strcmp(g->name, name) == 0)
-            return true;
-    }
-    return false;
-}
-
 static void attach_obj_symbol_meta_cache(x86_compile_ctx_t *ctx) {
     if (!ctx || !ctx->obj_ctx)
         return;
     ctx->sym_defined = ctx->obj_ctx->module_sym_defined;
     ctx->sym_funcs = ctx->obj_ctx->module_sym_funcs;
     ctx->sym_count = ctx->obj_ctx->module_sym_count;
-}
-
-static bool is_fp_abi_type(const lr_type_t *type) {
-    return type &&
-           (type->kind == LR_TYPE_FLOAT || type->kind == LR_TYPE_DOUBLE);
-}
-
-static uint8_t fp_abi_size(const lr_type_t *type) {
-    return (type && type->kind == LR_TYPE_FLOAT) ? 4 : 8;
 }
 
 static bool fp_abi_two_lane_aggregate(const lr_type_t *type,
@@ -498,12 +476,12 @@ static bool fp_abi_two_lane_aggregate(const lr_type_t *type,
         return false;
     }
 
-    if (!is_fp_abi_type(elem0) || !is_fp_abi_type(elem1))
+    if (!lr_target_is_fp_abi_type(elem0) || !lr_target_is_fp_abi_type(elem1))
         return false;
     if (elem0->kind != elem1->kind)
         return false;
 
-    lane_size = fp_abi_size(elem0);
+    lane_size = lr_target_fp_abi_size(elem0);
     if (lane_size == 8) {
         /* {double,double}: two SSE eightbyte lanes */
         lane_count = 2;
@@ -522,50 +500,6 @@ static bool fp_abi_two_lane_aggregate(const lr_type_t *type,
     return true;
 }
 
-static uint8_t int_type_width_bits(const lr_type_t *type) {
-    size_t fallback_bits = 64;
-    if (!type)
-        return (uint8_t)fallback_bits;
-    switch (type->kind) {
-    case LR_TYPE_I1:  return 1;
-    case LR_TYPE_I8:  return 8;
-    case LR_TYPE_I16: return 16;
-    case LR_TYPE_I32: return 32;
-    case LR_TYPE_I64: return 64;
-    case LR_TYPE_PTR: return 64;
-    default:
-        break;
-    }
-    fallback_bits = lr_type_size(type) * 8;
-    if (fallback_bits == 0 || fallback_bits > 64)
-        fallback_bits = 64;
-    return (uint8_t)fallback_bits;
-}
-
-static bool call_signature_matches_func(const lr_inst_t *call_inst,
-                                        const lr_func_t *func) {
-    uint32_t num_args = 0;
-    if (!call_inst || !func)
-        return false;
-    if (call_inst->op != LR_OP_CALL)
-        return false;
-    if (func->ret_type != call_inst->type)
-        return false;
-    num_args = call_inst->num_operands > 0 ? call_inst->num_operands - 1u : 0u;
-    if (func->vararg) {
-        if (num_args < func->num_params)
-            return false;
-    } else if (func->num_params != num_args) {
-        return false;
-    }
-    for (uint32_t i = 0; i < func->num_params; i++) {
-        const lr_operand_t *arg = &call_inst->operands[i + 1u];
-        if (!func->param_types || func->param_types[i] != arg->type)
-            return false;
-    }
-    return true;
-}
-
 static lr_func_t *find_module_function_for_call(x86_compile_ctx_t *cc,
                                                 const char *name) {
     lr_func_t *best = NULL;
@@ -576,7 +510,7 @@ static lr_func_t *find_module_function_for_call(x86_compile_ctx_t *cc,
         int score = 0;
         if (!f->name || strcmp(f->name, name) != 0)
             continue;
-        if (!call_signature_matches_func(cc->current_inst, f))
+        if (!lr_call_matches_func(cc->current_inst, f))
             continue;
         if (f->first_block)
             score += 4;
@@ -697,7 +631,7 @@ static void emit_load_operand(x86_compile_ctx_t *ctx,
             if (op->global_id < ctx->sym_count)
                 defined = ctx->sym_defined[op->global_id] != 0;
             else
-                defined = is_symbol_defined_in_module(ctx->mod, sym_name);
+                defined = lr_target_module_defines_symbol(ctx->mod, sym_name);
 
             if (defined) {
                 /* LEA reg, [RIP + disp32] for defined symbols */
@@ -890,7 +824,7 @@ static void emit_load_external_fp_call_arg(x86_compile_ctx_t *cc,
                                            const lr_operand_t *op,
                                            const lr_type_t *abi_type,
                                            uint8_t fpreg) {
-    uint8_t fsize = fp_abi_size(abi_type);
+    uint8_t fsize = lr_target_fp_abi_size(abi_type);
     if (!cc)
         return;
     if (!op) {
@@ -1698,13 +1632,13 @@ static int flush_deferred_terminator(x86_direct_ctx_t *ctx) {
             }
             encode_alu_rr(cc->buf, &cc->pos, cc->buflen, 0x89,
                           X86_RAX, X86_RDI, 8);
-        } else if (ctx->ret_type && is_fp_abi_type(ctx->ret_type)) {
+        } else if (ctx->ret_type && lr_target_is_fp_abi_type(ctx->ret_type)) {
             // FP scalar returns always go in XMM0, for internal and external
             // callees alike, so indirect (function-pointer / TBP) calls -- which
             // cannot know the callee's ABI flag -- read the result from the same
             // place the callee wrote it.
             emit_load_fp_operand(cc, &dt->ops[0], X86_XMM0,
-                                 fp_abi_size(ctx->ret_type));
+                                 lr_target_fp_abi_size(ctx->ret_type));
         } else {
             uint8_t ret_lane_size = 0;
             uint8_t ret_lane_count = 0;
@@ -1818,7 +1752,7 @@ static bool direct_call_uses_external_sysv_abi(x86_compile_ctx_t *cc,
                           cc->sym_defined[callee_op->global_id] != 0;
             callee_func = cc->sym_funcs[callee_op->global_id];
             if (callee_func &&
-                !call_signature_matches_func(cc->current_inst, callee_func)) {
+                !lr_call_matches_func(cc->current_inst, callee_func)) {
                 callee_func = NULL;
             }
             if (sym_name) {
@@ -1842,13 +1776,13 @@ static bool direct_call_uses_external_sysv_abi(x86_compile_ctx_t *cc,
                 return !sym_defined;
             }
             if (sym_name)
-                sym_defined = is_symbol_defined_in_module(cc->mod, sym_name);
+                sym_defined = lr_target_module_defines_symbol(cc->mod, sym_name);
             return !sym_defined;
         }
         if (!sym_name) return false;
         callee_func = find_module_function_for_call(cc, sym_name);
         if (callee_func_out) *callee_func_out = callee_func;
-        sym_defined = is_symbol_defined_in_module(cc->mod, sym_name);
+        sym_defined = lr_target_module_defines_symbol(cc->mod, sym_name);
         if (callee_func) {
             if (out_vararg)
                 *out_vararg = callee_func->vararg || call_vararg;
@@ -1987,7 +1921,7 @@ static int x86_64_compile_begin(void **compile_ctx,
                                               (uint32_t)agg_lane_count + 7u) / 8u);
 
             if (cc->func_uses_external_sysv_fp) {
-                if (is_fp_abi_type(pty))
+                if (lr_target_is_fp_abi_type(pty))
                     named_fp_total++;
                 else if (agg_stack_units != 0)
                     named_fp_total += agg_lane_count;
@@ -1998,9 +1932,9 @@ static int x86_64_compile_begin(void **compile_ctx,
             }
 
             if (cc->func_uses_external_sysv_fp) {
-                if (is_fp_abi_type(pty) && fp_used < 8) {
+                if (lr_target_is_fp_abi_type(pty) && fp_used < 8) {
                     emit_store_fp_slot(cc, param_vregs[i], param_fp_regs[fp_used],
-                                       fp_abi_size(pty));
+                                       lr_target_fp_abi_size(pty));
                     fp_used++;
                     continue;
                 }
@@ -2025,7 +1959,7 @@ static int x86_64_compile_begin(void **compile_ctx,
                     continue;
                 }
 
-                if (!is_fp_abi_type(pty) && agg_stack_units == 0 && gp_used < 6) {
+                if (!lr_target_is_fp_abi_type(pty) && agg_stack_units == 0 && gp_used < 6) {
                     emit_store_slot(cc, param_vregs[i], param_regs[gp_used]);
                     gp_used++;
                     continue;
@@ -2033,8 +1967,8 @@ static int x86_64_compile_begin(void **compile_ctx,
 
                 {
                     int32_t caller_off = 16 + (int32_t)(stack_used * 8u);
-                    if (is_fp_abi_type(pty)) {
-                        uint8_t fsize = fp_abi_size(pty);
+                    if (lr_target_is_fp_abi_type(pty)) {
+                        uint8_t fsize = lr_target_fp_abi_size(pty);
                         emit_load_fp_mem_base(cc, X86_RBP, caller_off,
                                               FP_SCRATCH0, fsize);
                         emit_store_fp_slot(cc, param_vregs[i], FP_SCRATCH0, fsize);
@@ -2368,7 +2302,7 @@ static int x86_64_compile_emit(void *compile_ctx,
         emit_load_operand(cc, &ops[0], X86_RAX);
         emit_load_operand(cc, &ops[1], X86_RCX);
         {
-            uint8_t bits = int_type_width_bits(desc->type);
+            uint8_t bits = lr_type_int_width_bits(desc->type);
             emit_sign_extend_value(cc, X86_RAX, bits);
             emit_sign_extend_value(cc, X86_RCX, bits);
             emit_byte(cc->buf, &cc->pos, cc->buflen,
@@ -2392,7 +2326,7 @@ static int x86_64_compile_emit(void *compile_ctx,
         emit_load_operand(cc, &ops[0], X86_RAX);
         emit_load_operand(cc, &ops[1], X86_RCX);
         {
-            uint8_t bits = int_type_width_bits(desc->type);
+            uint8_t bits = lr_type_int_width_bits(desc->type);
             if (bits < 64) {
                 uint64_t mask = ((uint64_t)1 << bits) - 1u;
                 emit_mov_imm(cc, X86_R11, (int64_t)mask, false);
@@ -2660,7 +2594,7 @@ static int x86_64_compile_emit(void *compile_ctx,
     }
     case LR_OP_SEXT: {
         emit_load_operand(cc, &ops[0], X86_RAX);
-        uint8_t src_bits = int_type_width_bits(ops[0].type);
+        uint8_t src_bits = lr_type_int_width_bits(ops[0].type);
         if (src_bits > 0 && src_bits < 64) {
             uint8_t shift = (uint8_t)(64 - src_bits);
             emit_mov_imm(cc, X86_RCX, (int64_t)shift, false);
@@ -2672,7 +2606,7 @@ static int x86_64_compile_emit(void *compile_ctx,
     }
     case LR_OP_ZEXT: {
         emit_load_operand(cc, &ops[0], X86_RAX);
-        uint8_t src_bits = int_type_width_bits(ops[0].type);
+        uint8_t src_bits = lr_type_int_width_bits(ops[0].type);
         if (src_bits > 0 && src_bits < 64) {
             uint8_t shift = (uint8_t)(64 - src_bits);
             emit_mov_imm(cc, X86_RCX, (int64_t)shift, false);
@@ -2684,7 +2618,7 @@ static int x86_64_compile_emit(void *compile_ctx,
     }
     case LR_OP_TRUNC: {
         emit_load_operand(cc, &ops[0], X86_RAX);
-        uint8_t dst_bits = int_type_width_bits(desc->type);
+        uint8_t dst_bits = lr_type_int_width_bits(desc->type);
         if (dst_bits > 0 && dst_bits < 64) {
             uint8_t shift = (uint8_t)(64 - dst_bits);
             emit_mov_imm(cc, X86_RCX, (int64_t)shift, false);
@@ -3071,7 +3005,7 @@ static int x86_64_compile_emit(void *compile_ctx,
                     callee_func, i, &ops[i + 1]);
                 uint8_t agg_lane_size = 0;
                 uint8_t agg_lane_count = 0;
-                if (is_fp_abi_type(arg_type)) {
+                if (lr_target_is_fp_abi_type(arg_type)) {
                     if (fp_used < 8) fp_used++;
                     else stack_args++;
                 } else if (fp_abi_two_lane_aggregate(arg_type,
@@ -3107,7 +3041,7 @@ static int x86_64_compile_emit(void *compile_ctx,
                 uint8_t agg_lane_count = 0;
                 bool is_fp_agg = fp_abi_two_lane_aggregate(
                     arg_type, &agg_lane_size, &agg_lane_count);
-                if (is_fp_abi_type(arg_type) && fp_used < 8) {
+                if (lr_target_is_fp_abi_type(arg_type) && fp_used < 8) {
                     emit_load_external_fp_call_arg(cc, &ops[i + 1], arg_type,
                                                    call_fp_regs[fp_used]);
                     fp_used++;
@@ -3128,20 +3062,20 @@ static int x86_64_compile_emit(void *compile_ctx,
                     fp_used += agg_lane_count;
                     continue;
                 }
-                if (!is_fp_abi_type(arg_type) && !is_fp_agg &&
+                if (!lr_target_is_fp_abi_type(arg_type) && !is_fp_agg &&
                     gp_used < 6) {
                     emit_load_operand(cc, &ops[i + 1],
                                       call_regs[gp_used]);
                     gp_used++;
                     continue;
                 }
-                if (is_fp_abi_type(arg_type)) {
+                if (lr_target_is_fp_abi_type(arg_type)) {
                     emit_load_external_fp_call_arg(cc, &ops[i + 1], arg_type,
                                                    FP_SCRATCH0);
                     emit_store_fp_mem_base(cc, X86_RSP,
                                            (int32_t)(stack_idx * 8),
                                            FP_SCRATCH0,
-                                           fp_abi_size(arg_type));
+                                           lr_target_fp_abi_size(arg_type));
                     stack_idx++;
                     continue;
                 }
@@ -3233,9 +3167,9 @@ static int x86_64_compile_emit(void *compile_ctx,
                         cc, X86_RBP,
                         doff + (int32_t)ret_lane_size,
                         X86_XMM1, ret_lane_size);
-            } else if (is_fp_abi_type(desc->type)) {
+            } else if (lr_target_is_fp_abi_type(desc->type)) {
                 emit_store_fp_slot(cc, desc->dest, X86_XMM0,
-                                   fp_abi_size(desc->type));
+                                   lr_target_fp_abi_size(desc->type));
             } else {
                 emit_store_slot(cc, desc->dest, X86_RAX);
             }

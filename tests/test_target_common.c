@@ -1,6 +1,6 @@
 #include "../src/arena.h"
 #include "../src/ir.h"
-#include "../src/target_shared.h"
+#include "../src/target_common.h"
 #include <stdio.h>
 
 #include "test_util.h"

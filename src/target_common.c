@@ -1,4 +1,68 @@
 #include "target_common.h"
+#include <string.h>
+
+bool lr_target_is_fp_abi_type(const lr_type_t *type) {
+    return type &&
+           (type->kind == LR_TYPE_FLOAT || type->kind == LR_TYPE_DOUBLE);
+}
+
+uint8_t lr_target_fp_abi_size(const lr_type_t *type) {
+    return (type && type->kind == LR_TYPE_FLOAT) ? 4 : 8;
+}
+
+bool lr_target_module_defines_symbol(lr_module_t *mod, const char *name) {
+    for (lr_func_t *f = mod->first_func; f; f = f->next) {
+        if (f->first_block && strcmp(f->name, name) == 0)
+            return true;
+    }
+    for (lr_global_t *g = mod->first_global; g; g = g->next) {
+        if (!g->is_external && g->name && strcmp(g->name, name) == 0)
+            return true;
+    }
+    return false;
+}
+
+int32_t lr_target_lookup_static_alloca_offset(const int32_t *offsets,
+                                              uint32_t num_offsets,
+                                              uint32_t vreg) {
+    if (!offsets || vreg >= num_offsets) {
+        return 0;
+    }
+    return offsets[vreg];
+}
+
+void lr_target_set_static_alloca_offset(lr_arena_t *arena,
+                                        int32_t **offsets,
+                                        uint32_t *num_offsets,
+                                        uint32_t vreg,
+                                        int32_t offset) {
+    int32_t *table;
+    uint32_t cap;
+
+    if (!arena || !offsets || !num_offsets) {
+        return;
+    }
+
+    table = *offsets;
+    cap = *num_offsets;
+    while (vreg >= cap) {
+        uint32_t old = cap;
+        uint32_t new_cap = old == 0 ? 64 : old * 2;
+        int32_t *next = lr_arena_array_uninit(arena, int32_t, new_cap);
+        if (old > 0) {
+            memcpy(next, table, old * sizeof(int32_t));
+        }
+        for (uint32_t i = old; i < new_cap; i++) {
+            next[i] = 0;
+        }
+        table = next;
+        cap = new_cap;
+    }
+
+    table[vreg] = offset;
+    *offsets = table;
+    *num_offsets = cap;
+}
 
 uint8_t lr_target_cc_from_icmp(lr_icmp_pred_t pred) {
     switch (pred) {

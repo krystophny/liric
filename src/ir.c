@@ -266,7 +266,7 @@ typedef struct lr_load_cache_entry {
     uint32_t value_vreg;
 } lr_load_cache_entry_t;
 
-static uint8_t int_type_width_bits(const lr_type_t *type) {
+uint8_t lr_type_int_width_bits(const lr_type_t *type) {
     size_t fallback_bits = 64;
     if (!type)
         return (uint8_t)fallback_bits;
@@ -416,7 +416,7 @@ static bool fold_int_binop_immediates(const lr_inst_t *inst, lr_operand_t *out) 
     if (lhs->kind != LR_VAL_IMM_I64 || rhs->kind != LR_VAL_IMM_I64)
         return false;
 
-    bits = int_type_width_bits(inst->type);
+    bits = lr_type_int_width_bits(inst->type);
     mask = int_mask_for_bits(bits);
     u_lhs = int_to_unsigned_bits(lhs->imm_i64, bits);
     u_rhs = int_to_unsigned_bits(rhs->imm_i64, bits);
@@ -512,7 +512,7 @@ static bool fold_icmp_immediates(const lr_inst_t *inst, lr_operand_t *out) {
         return false;
 
     cmp_ty = lhs->type ? lhs->type : inst->type;
-    bits = int_type_width_bits(cmp_ty);
+    bits = lr_type_int_width_bits(cmp_ty);
     u_lhs = int_to_unsigned_bits(lhs->imm_i64, bits);
     u_rhs = int_to_unsigned_bits(rhs->imm_i64, bits);
     s_lhs = int_sign_extend_bits(u_lhs, bits);
@@ -548,7 +548,7 @@ static bool fold_identity_int_binop(const lr_inst_t *inst, lr_operand_t *out) {
 
     lhs = &inst->operands[0];
     rhs = &inst->operands[1];
-    bits = int_type_width_bits(inst->type);
+    bits = lr_type_int_width_bits(inst->type);
     mask = int_mask_for_bits(bits);
 
     switch (inst->op) {
@@ -1091,8 +1091,7 @@ static bool ir_func_type_matches_func(const lr_type_t *type,
     return true;
 }
 
-static bool ir_call_signature_matches_func(const lr_inst_t *inst,
-                                           const lr_func_t *func) {
+bool lr_call_matches_func(const lr_inst_t *inst, const lr_func_t *func) {
     uint32_t num_args = 0;
     if (!inst || !func || inst->op != LR_OP_CALL)
         return false;
@@ -1272,7 +1271,7 @@ static bool ir_call_index_has_signature_conflict(
     while (idx != LR_CALL_SIG_NONE) {
         const lr_call_sig_entry_t *entry = &entries[idx];
         if (entry->sym_id == func->symbol_id &&
-            !ir_call_signature_matches_func(entry->inst, func)) {
+            !lr_call_matches_func(entry->inst, func)) {
             return true;
         }
         idx = entry->next;
@@ -1488,7 +1487,7 @@ void lr_module_disambiguate_local_function_collisions(lr_module_t *m) {
                     inst->operands[0].global_id, rename_bucket_cap)];
                 while (idx != LR_CALL_SIG_NONE) {
                     if (inst->operands[0].global_id == renames[idx].old_sym_id &&
-                        ir_call_signature_matches_func(inst, renames[idx].func)) {
+                        lr_call_matches_func(inst, renames[idx].func)) {
                         inst->operands[0].global_id = renames[idx].new_sym_id;
                         break;
                     }
