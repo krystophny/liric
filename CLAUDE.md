@@ -35,25 +35,10 @@ cmake --build build -j$(nproc)
 ctest --test-dir build --output-on-failure
 ```
 
-## LFortran API Compatibility (WITH_LIRIC)
-
-Run LFortran's own suites using a compile-time `WITH_LIRIC` build:
-
-```bash
-cmake -S . -B build -G Ninja \
-  -DLIRIC_LFORTRAN_REPO=https://github.com/krystophny/lfortran.git \
-  -DLIRIC_LFORTRAN_REF=origin/liric-aot-minimal
-cmake --build build --target lfortran_api_compat
-```
-
-This checks that LFortran can run its native test runners while using Liric's
-LLVM-compat API internally (not just `.ll` replay).
-
 ## LFortran Execution Mode Policy (Mandatory)
 
-- LFortran benchmarking and compatibility work in this repository is **AOT-only** right now.
+- LFortran compatibility work in this repository is **AOT-only** right now.
 - Do **not** use LFortran JIT mode for performance conclusions, regressions, or reporting.
-- Treat `bench_api` data as valid only when `lfortran_exec_mode` is `aot`.
 - If JIT mode appears in local experiments, mark it non-authoritative and continue with AOT.
 - WITH_LIRIC executable generation is **no-link AOT only**: do not add linker fallback paths.
 - If no-link emission prerequisites are missing (for example `LIRIC_RUNTIME_BC`), fail hard with a clear error.
@@ -67,35 +52,11 @@ fixes, etc.) are committed and pushed directly to `liric-aot-minimal`.
 No patch files -- if something needs changing in LFortran for liric
 compatibility, edit the branch and push.
 
-## Benchmarking (Canonical)
-
-Use only `bench_matrix`:
-
-```bash
-./build/bench_matrix --timeout 15
-```
-
-Lanes:
-- `api_full_llvm`, `api_full_liric`
-- `api_backend_llvm`, `api_backend_liric`
-- `ll_jit`, `ll_llvm`
-- `micro_c`
-
-Matrix axes:
-- modes: `isel`, `copy_patch`, `llvm`
-- policies: `direct`, `ir`
-
-Artifacts:
-- `/tmp/liric_bench/matrix_rows.jsonl`
-- `/tmp/liric_bench/matrix_failures.jsonl`
-- `/tmp/liric_bench/matrix_summary.json`
-
 ## Source Map
 
 - Core library: `src/*.c`, `include/liric/*.h`
 - CLI: `tools/liric_main.c`
-- Probe runner: `tools/liric_probe_runner.c`
-- Benchmark runner: `tools/bench_matrix.c`
+- Runtime archive tool: `tools/liric_runtime_archive.c`
 - Tests: `tests/*.c`, `tests/*.cpp`
 
 ## LLVM Compat Responsibility (Mandatory)
@@ -111,4 +72,3 @@ liric's shim layer so that unmodified client code keeps working.
 - C11
 - 4-space indentation
 - `lr_` prefix for public symbols
-- keep benchmark semantics explicit and lane-separated

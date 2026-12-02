@@ -50,7 +50,7 @@ Compatibility/nightly/benchmark campaigns report exact identities and unsupporte
 unrun work truthfully; performance audits stay advisory during development.
 
 [Direct-mode goals](TODO.md) and
-[LFortran compatibility goals](docs/lfortran_mass/investigation_plan.md) describe
+[LFortran compatibility goals](https://github.com/krystophny/liric/blob/ad95989af6ca93ef4807f84db8ccbc3afc3d5e13/docs/lfortran_mass/investigation_plan.md) describe
 scoped behavior rather than compulsory debugging algorithms. Earlier detailed
 observations remain at
 [the pre-revision roadmap](https://github.com/krystophny/liric/blob/5bb0e02ebac0faf77249eabc492644bc525099cb/ROADMAP.md).
