@@ -21,6 +21,8 @@
 #define RV_OPCODE_LOAD   0x03u
 #define RV_OPCODE_STORE  0x23u
 #define RV_OPCODE_BRANCH 0x63u
+#define RV_OPCODE_LOADFP  0x07u
+#define RV_OPCODE_STOREFP 0x27u
 
 #define RV_FUNCT3_ADD_SUB 0x0u
 #define RV_FUNCT3_AND      0x7u
@@ -302,8 +304,14 @@ typedef struct rv_direct_ctx {
     const rv_features_t *feat;
     uint32_t current_block_id;
     bool has_current_block;
-    bool ra_saved;
+    bool has_call;
     bool has_frame;
+    bool params_saved;
+    bool ret_emitted;
+    size_t ret_gpr_next;
+    size_t ret_fpr_next;
+    bool ret_has_call;
+    bool ret_has_frame;
     uint32_t next_vreg;
 } rv_direct_ctx_t;
 
@@ -323,14 +331,27 @@ static int rv_direct_ensure_vmap(rv_direct_ctx_t *ctx, uint32_t vreg) {
     return 0;
 }
 
+/* Callee-saved registers come first, so values survive calls as long as a
+   function stays within them. FT0/FT1 stay free as operand scratch. */
 static const uint8_t rv_gpr_tmp_pool[] = {
+    RV_S1, RV_S2, RV_S3, RV_S4, RV_S5, RV_S6, RV_S7, RV_S8, RV_S9, RV_S10, RV_S11,
     RV_T3, RV_T4, RV_T5, RV_T6,
-    RV_S2, RV_S3, RV_S4, RV_S5, RV_S6, RV_S7, RV_S8, RV_S9, RV_S10, RV_S11,
 };
 static const uint8_t rv_fpr_tmp_pool[] = {
-    RV_FT0, RV_FT1, RV_FT2, RV_FT3, RV_FT4, RV_FT5, RV_FT6, RV_FT7,
-    RV_FT8, RV_FT9, RV_FT10, RV_FT11, RV_FS2, RV_FS3, RV_FS4, RV_FS5,
+    RV_FS0, RV_FS1, RV_FS2, RV_FS3, RV_FS4, RV_FS5, RV_FS6, RV_FS7,
+    RV_FS8, RV_FS9, RV_FS10, RV_FS11,
+    RV_FT2, RV_FT3, RV_FT4, RV_FT5, RV_FT6, RV_FT7,
+    RV_FT8, RV_FT9, RV_FT10, RV_FT11,
 };
+#define RV_GPR_SAVED 11u
+#define RV_FPR_SAVED 12u
+
+/* Frame: ra at 0, s0 at 8, the saved GPR pool from 16, the saved FPR pool
+   from 104. compile_begin reserves the prologue, compile_end fills it. */
+#define RV_FRAME_SIZE 208
+#define RV_FRAME_GPR_OFF 16
+#define RV_FRAME_FPR_OFF 104
+#define RV_PROLOGUE_WORDS (4u + RV_GPR_SAVED + RV_FPR_SAVED)
 
 static int rv_compile_begin_common(void **compile_ctx,
                                    const lr_compile_func_meta_t *func_meta,
@@ -359,6 +380,10 @@ static int rv_compile_begin_common(void **compile_ctx,
     if (!ctx->vmap)
         return -1;
     ctx->vmap_n = initial_vmap;
+
+    for (uint32_t i = 0; i < RV_PROLOGUE_WORDS; i++)
+        if (rv_emit_addi(&ctx->ec, RV_X0, RV_X0, 0) != 0)
+            return -1;
 
     uint32_t *param_vregs = NULL;
     uint32_t num_params = func_meta->num_params;
@@ -403,28 +428,95 @@ static int rv_compile_begin_common(void **compile_ctx,
     return 0;
 }
 
-/* The first alloca saves the caller's s0 below sp and makes s0 the frame
-   pointer, so every return can drop all allocas, also dynamic ones. */
-static int rv_frame_enter(rv_direct_ctx_t *ctx) {
-    rv_emit_ctx_t *ec = &ctx->ec;
-    if (ctx->has_frame)
-        return 0;
-    if (rv_emit_addi(ec, RV_SP, RV_SP, -16) != 0 ||
-        rv_emit32(ec, rv_enc_s(0, RV_S0, RV_SP, RV_FUNCT3_D, RV_OPCODE_STORE)) != 0 ||
-        rv_emit_mv(ec, RV_S0, RV_SP) != 0)
-        return -1;
-    ctx->has_frame = true;
-    return 0;
+static size_t rv_saved_gprs(const rv_direct_ctx_t *ctx) {
+    return ctx->gpr_next < RV_GPR_SAVED ? ctx->gpr_next : RV_GPR_SAVED;
 }
 
-static int rv_frame_leave(rv_direct_ctx_t *ctx) {
-    rv_emit_ctx_t *ec = &ctx->ec;
-    if (!ctx->has_frame)
+static size_t rv_saved_fprs(const rv_direct_ctx_t *ctx) {
+    return ctx->fpr_next < RV_FPR_SAVED ? ctx->fpr_next : RV_FPR_SAVED;
+}
+
+static bool rv_needs_frame(const rv_direct_ctx_t *ctx) {
+    return ctx->has_call || ctx->has_frame || ctx->gpr_next > 0 || ctx->fpr_next > 0;
+}
+
+/* Saves of ra, s0 (frame pointer for allocas) and the used callee-saved pool
+   registers; returns the number of words written to out. */
+static uint32_t rv_build_prologue(const rv_direct_ctx_t *ctx, uint32_t *out) {
+    uint32_t n = 0;
+    if (!rv_needs_frame(ctx))
         return 0;
-    if (rv_emit_mv(ec, RV_SP, RV_S0) != 0 ||
-        rv_emit32(ec, rv_enc_i(0, RV_SP, RV_FUNCT3_D, RV_S0, RV_OPCODE_LOAD)) != 0)
+    out[n++] = rv_enc_i(-RV_FRAME_SIZE, RV_SP, RV_FUNCT3_ADD_SUB, RV_SP, RV_OPCODE_OPIMM);
+    if (ctx->has_call)
+        out[n++] = rv_enc_s(0, RV_RA, RV_SP, RV_FUNCT3_D, RV_OPCODE_STORE);
+    if (ctx->has_frame)
+        out[n++] = rv_enc_s(8, RV_S0, RV_SP, RV_FUNCT3_D, RV_OPCODE_STORE);
+    for (size_t i = 0; i < rv_saved_gprs(ctx); i++)
+        out[n++] = rv_enc_s(RV_FRAME_GPR_OFF + 8 * (int32_t)i, rv_gpr_tmp_pool[i],
+                            RV_SP, RV_FUNCT3_D, RV_OPCODE_STORE);
+    for (size_t i = 0; i < rv_saved_fprs(ctx); i++)
+        out[n++] = rv_enc_s(RV_FRAME_FPR_OFF + 8 * (int32_t)i, rv_fpr_tmp_pool[i],
+                            RV_SP, RV_FUNCT3_D, RV_OPCODE_STOREFP);
+    if (ctx->has_frame)
+        out[n++] = rv_enc_i(0, RV_SP, RV_FUNCT3_ADD_SUB, RV_S0, RV_OPCODE_OPIMM);
+    return n;
+}
+
+static int rv_emit_epilogue(rv_direct_ctx_t *ctx) {
+    rv_emit_ctx_t *ec = &ctx->ec;
+    ctx->ret_emitted = true;
+    ctx->ret_gpr_next = ctx->gpr_next;
+    ctx->ret_fpr_next = ctx->fpr_next;
+    ctx->ret_has_call = ctx->has_call;
+    ctx->ret_has_frame = ctx->has_frame;
+    if (!rv_needs_frame(ctx))
+        return 0;
+    if (ctx->has_frame && rv_emit_mv(ec, RV_SP, RV_S0) != 0)
         return -1;
-    return rv_emit_addi(ec, RV_SP, RV_SP, 16);
+    for (size_t i = 0; i < rv_saved_gprs(ctx); i++)
+        if (rv_emit32(ec, rv_enc_i(RV_FRAME_GPR_OFF + 8 * (int32_t)i, RV_SP, RV_FUNCT3_D,
+                                   rv_gpr_tmp_pool[i], RV_OPCODE_LOAD)) != 0)
+            return -1;
+    for (size_t i = 0; i < rv_saved_fprs(ctx); i++)
+        if (rv_emit32(ec, rv_enc_i(RV_FRAME_FPR_OFF + 8 * (int32_t)i, RV_SP, RV_FUNCT3_D,
+                                   rv_fpr_tmp_pool[i], RV_OPCODE_LOADFP)) != 0)
+            return -1;
+    if (ctx->has_call &&
+        rv_emit32(ec, rv_enc_i(0, RV_SP, RV_FUNCT3_D, RV_RA, RV_OPCODE_LOAD)) != 0)
+        return -1;
+    if (ctx->has_frame &&
+        rv_emit32(ec, rv_enc_i(8, RV_SP, RV_FUNCT3_D, RV_S0, RV_OPCODE_LOAD)) != 0)
+        return -1;
+    return rv_emit_addi(ec, RV_SP, RV_SP, RV_FRAME_SIZE);
+}
+
+/* A call clobbers the argument registers, so parameters still living there
+   move to the pool first. */
+static int rv_save_params(rv_direct_ctx_t *ctx) {
+    if (ctx->params_saved)
+        return 0;
+    for (uint32_t v = 0; v < ctx->vmap_n; v++) {
+        rv_vreg_map_t *m = &ctx->vmap[v];
+        if (!m->in_use)
+            continue;
+        if (m->cls == RV_REGCLS_GPR && m->reg >= RV_A0 && m->reg <= RV_A7) {
+            if (ctx->gpr_next >= sizeof(rv_gpr_tmp_pool))
+                return -1;
+            uint8_t rd = rv_gpr_tmp_pool[ctx->gpr_next++];
+            if (rv_emit_mv(&ctx->ec, rd, m->reg) != 0)
+                return -1;
+            m->reg = rd;
+        } else if (m->cls == RV_REGCLS_FPR && m->reg >= RV_FA0 && m->reg <= RV_FA7) {
+            if (ctx->fpr_next >= sizeof(rv_fpr_tmp_pool))
+                return -1;
+            uint8_t rd = rv_fpr_tmp_pool[ctx->fpr_next++];
+            if (rv_emit_fp_move(&ctx->ec, rd, m->reg, true) != 0)
+                return -1;
+            m->reg = rd;
+        }
+    }
+    ctx->params_saved = true;
+    return 0;
 }
 
 static int rv_emit_alloca(rv_direct_ctx_t *ctx,
@@ -437,8 +529,7 @@ static int rv_emit_alloca(rv_direct_ctx_t *ctx,
         elem_sz = 1;
     if (align > 2048 || ctx->gpr_next >= sizeof(rv_gpr_tmp_pool))
         return -1;
-    if (rv_frame_enter(ctx) != 0)
-        return -1;
+    ctx->has_frame = true;
 
     if (nops == 0 || ops[0].kind == LR_VAL_IMM_I64) {
         int64_t count = nops > 0 ? ops[0].imm_i64 : 1;
@@ -599,12 +690,9 @@ static int rv_compile_emit(void *compile_ctx,
         if (!oc)
             return -1;
 
-        /* Save ra to s1 before the first call so ret can restore it */
-        if (!ctx->ra_saved) {
-            if (rv_emit_mv(ec, RV_S1, RV_RA) != 0)
-                return -1;
-            ctx->ra_saved = true;
-        }
+        ctx->has_call = true;
+        if (rv_save_params(ctx) != 0)
+            return -1;
 
         /* Move arguments into ABI registers */
         uint32_t nargs = nops - 1;
@@ -650,20 +738,34 @@ static int rv_compile_emit(void *compile_ctx,
             return -1;
         lr_obj_add_reloc(oc, jal_off, sym_idx, LR_RELOC_RISCV64_JAL);
 
-        /* Map return value */
+        /* The result moves to the pool, where the next call cannot clobber it. */
         if (desc->type && desc->type->kind != LR_TYPE_VOID) {
             if (rv_direct_ensure_vmap(ctx, desc->dest) != 0)
                 return -1;
             if (rv_type_is_fp(desc->type)) {
+                if (ctx->fpr_next >= sizeof(rv_fpr_tmp_pool))
+                    return -1;
+                uint8_t rd = rv_fpr_tmp_pool[ctx->fpr_next++];
+                if (rv_emit_fp_move(ec, rd, RV_FA0,
+                                    desc->type->kind == LR_TYPE_DOUBLE) != 0)
+                    return -1;
                 ctx->vmap[desc->dest].in_use = 1;
                 ctx->vmap[desc->dest].cls = RV_REGCLS_FPR;
-                ctx->vmap[desc->dest].reg = RV_FA0;
+                ctx->vmap[desc->dest].reg = rd;
             } else {
+                if (ctx->gpr_next >= sizeof(rv_gpr_tmp_pool))
+                    return -1;
+                uint8_t rd = rv_gpr_tmp_pool[ctx->gpr_next++];
+                if (rv_emit_mv(ec, rd, RV_A0) != 0)
+                    return -1;
                 ctx->vmap[desc->dest].in_use = 1;
                 ctx->vmap[desc->dest].cls = RV_REGCLS_GPR;
-                ctx->vmap[desc->dest].reg = RV_A0;
+                ctx->vmap[desc->dest].reg = rd;
             }
         }
+        /* Caller-saved pool registers do not survive calls. */
+        if (ctx->gpr_next > RV_GPR_SAVED || ctx->fpr_next > RV_FPR_SAVED)
+            return -1;
         break;
     }
     case LR_OP_ADD: case LR_OP_SUB: case LR_OP_MUL:
@@ -871,18 +973,14 @@ static int rv_compile_emit(void *compile_ctx,
             if (src != RV_A0 && rv_emit_mv(ec, RV_A0, src) != 0)
                 return -1;
         }
-        if (rv_frame_leave(ctx) != 0)
-            return -1;
-        if (ctx->ra_saved && rv_emit_mv(ec, RV_RA, RV_S1) != 0)
+        if (rv_emit_epilogue(ctx) != 0)
             return -1;
         if (rv_emit32(ec, rv_enc_i(0, RV_RA, 0, RV_X0, RV_OPCODE_JALR)) != 0)
             return -1;
         break;
     }
     case LR_OP_RET_VOID:
-        if (rv_frame_leave(ctx) != 0)
-            return -1;
-        if (ctx->ra_saved && rv_emit_mv(ec, RV_RA, RV_S1) != 0)
+        if (rv_emit_epilogue(ctx) != 0)
             return -1;
         if (rv_emit32(ec, rv_enc_i(0, RV_RA, 0, RV_X0, RV_OPCODE_JALR)) != 0)
             return -1;
@@ -911,6 +1009,28 @@ static int rv_compile_end(void *compile_ctx, size_t *out_len) {
     *out_len = ctx->ec.pos;
     if (ctx->ec.pos > ctx->ec.buflen)
         return -1;
+    /* Returns restore what was in use when they were emitted. */
+    if (ctx->ret_emitted &&
+        (ctx->ret_gpr_next != ctx->gpr_next || ctx->ret_fpr_next != ctx->fpr_next ||
+         ctx->ret_has_call != ctx->has_call || ctx->ret_has_frame != ctx->has_frame))
+        return -1;
+
+    uint32_t words[RV_PROLOGUE_WORDS];
+    uint32_t n = rv_build_prologue(ctx, words);
+    uint32_t skip = RV_PROLOGUE_WORDS - n;
+    rv_emit_ctx_t pe = ctx->ec;
+    pe.pos = (size_t)skip * 4u;
+    for (uint32_t i = 0; i < n; i++)
+        if (rv_emit32(&pe, words[i]) != 0)
+            return -1;
+    if (skip > 1) {
+        /* jal x0, skip*4 over the unused part of the reserved prologue */
+        uint32_t off = skip * 4u;
+        pe.pos = 0;
+        if (rv_emit32(&pe, ((off & 0x7FEu) << 20) | (((off >> 11) & 1u) << 20) |
+                               (off & 0xFF000u) | RV_OPCODE_JAL) != 0)
+            return -1;
+    }
     return 0;
 }
 
