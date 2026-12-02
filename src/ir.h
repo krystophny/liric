@@ -247,6 +247,9 @@ void lr_module_disambiguate_local_function_collisions(lr_module_t *m);
 bool lr_module_disambiguate_local_function_collisions_if_dirty(lr_module_t *m);
 
 size_t lr_type_size(const lr_type_t *t);
+/* FNV-1a, shared by every symbol table so hashes can be reused. */
+uint32_t lr_symbol_hash(const char *name);
+bool lr_opcode_has_dest(lr_opcode_t op, lr_type_t *type);
 /* Integer width in bits; non-integer scalars report their storage width,
    capped at 64. */
 uint8_t lr_type_int_width_bits(const lr_type_t *type);

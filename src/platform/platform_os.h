@@ -30,4 +30,7 @@ int lr_platform_mkstemp(const char *prefix, char **out_path);
 /* A seekable binary scratch stream in TMPDIR, unlinked before returning. */
 FILE *lr_platform_tmpfile(void);
 
+/* Reads a whole non-empty file into a malloc buffer owned by the caller. */
+int lr_platform_read_file(const char *path, uint8_t **out_data, size_t *out_len);
+
 #endif

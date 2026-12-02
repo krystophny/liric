@@ -323,3 +323,42 @@ int lr_platform_run_process(char *const argv[], bool quiet, int *out_status) {
 }
 
 #endif
+
+int lr_platform_read_file(const char *path, uint8_t **out_data, size_t *out_len) {
+    FILE *f = NULL;
+    long len = 0;
+    uint8_t *buf = NULL;
+    size_t nread = 0;
+    if (!path || !path[0] || !out_data || !out_len)
+        return -1;
+    f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return -1;
+    }
+    len = ftell(f);
+    if (len <= 0) {
+        fclose(f);
+        return -1;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return -1;
+    }
+    buf = (uint8_t *)malloc((size_t)len);
+    if (!buf) {
+        fclose(f);
+        return -1;
+    }
+    nread = fread(buf, 1, (size_t)len, f);
+    fclose(f);
+    if (nread != (size_t)len) {
+        free(buf);
+        return -1;
+    }
+    *out_data = buf;
+    *out_len = nread;
+    return 0;
+}
