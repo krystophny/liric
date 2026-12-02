@@ -1091,11 +1091,11 @@ lr_stub_llvm_fshl_i64_end:
 lr_stub_llvm_fshr_i8_begin:
     mov ecx, edx
     and ecx, 7
-    mov eax, edi
+    mov eax, esi
     and eax, 0xff
-    and esi, 0xff
-    shl esi, 8
-    or eax, esi
+    and edi, 0xff
+    shl edi, 8
+    or eax, edi
     ror ax, cl
     ret
 lr_stub_llvm_fshr_i8_end:
@@ -1105,8 +1105,8 @@ lr_stub_llvm_fshr_i8_end:
 lr_stub_llvm_fshr_i16_begin:
     mov ecx, edx
     and ecx, 15
-    mov ax, di
-    shrd ax, si, cl
+    mov ax, si
+    shrd ax, di, cl
     ret
 lr_stub_llvm_fshr_i16_end:
 
@@ -1115,8 +1115,8 @@ lr_stub_llvm_fshr_i16_end:
 lr_stub_llvm_fshr_i32_begin:
     mov ecx, edx
     and ecx, 31
-    mov eax, edi
-    shrd eax, esi, cl
+    mov eax, esi
+    shrd eax, edi, cl
     ret
 lr_stub_llvm_fshr_i32_end:
 
@@ -1125,8 +1125,8 @@ lr_stub_llvm_fshr_i32_end:
 lr_stub_llvm_fshr_i64_begin:
     mov ecx, edx
     and ecx, 63
-    mov rax, rdi
-    shrd rax, rsi, cl
+    mov rax, rsi
+    shrd rax, rdi, cl
     ret
 lr_stub_llvm_fshr_i64_end:
 

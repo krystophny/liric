@@ -628,6 +628,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64
     )
 
     add_test(
+        NAME liric_cli_exe_intrinsic_funnel_shift
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:liric_bin>
+            -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/ll/intrinsic_funnel_shift.ll
+            -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}/liric_cli_exe_intrinsic_funnel_shift
+            -DEXPECT_RC=0
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_liric_cli_exe_run.cmake
+    )
+
+    add_test(
         NAME liric_cli_exe_intrinsic_mem
         COMMAND ${CMAKE_COMMAND}
             -DCLI=$<TARGET_FILE:liric_bin>
@@ -778,6 +788,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
                 -DCLI=$<TARGET_FILE:liric_bin>
                 -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/ll/intrinsic_obj_bitcount.ll
                 -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}/liric_cli_exe_aarch64_qemu_bitcount_intrinsics
+                -DTARGET=aarch64
+                -DQEMU=${QEMU_AARCH64_EXE}
+                -DEXPECT_RC=0
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_liric_cli_riscv_qemu_run.cmake
+        )
+
+        add_test(
+            NAME liric_cli_exe_aarch64_qemu_funnel_shift
+            COMMAND ${CMAKE_COMMAND}
+                -DCLI=$<TARGET_FILE:liric_bin>
+                -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/ll/intrinsic_funnel_shift.ll
+                -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}/liric_cli_exe_aarch64_qemu_funnel_shift
                 -DTARGET=aarch64
                 -DQEMU=${QEMU_AARCH64_EXE}
                 -DEXPECT_RC=0

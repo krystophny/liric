@@ -1502,8 +1502,10 @@ lr_stub_llvm_fshl_i16_end:
 lr_stub_llvm_fshl_i32_begin:
     and w2, w2, #31
     lsl w0, w0, w2
-    mov w3, #32
+    // b >> 1 >> (31 - s): a register shift by 32 would wrap to 0
+    mov w3, #31
     sub w3, w3, w2
+    lsr w1, w1, #1
     lsr w1, w1, w3
     orr w0, w0, w1
     ret
@@ -1514,8 +1516,9 @@ lr_stub_llvm_fshl_i32_end:
 lr_stub_llvm_fshl_i64_begin:
     and x2, x2, #63
     lsl x0, x0, x2
-    mov x3, #64
+    mov x3, #63
     sub x3, x3, x2
+    lsr x1, x1, #1
     lsr x1, x1, x3
     orr x0, x0, x1
     ret
@@ -1556,8 +1559,9 @@ lr_stub_llvm_fshr_i16_end:
 lr_stub_llvm_fshr_i32_begin:
     and w2, w2, #31
     lsr w1, w1, w2
-    mov w3, #32
+    mov w3, #31
     sub w3, w3, w2
+    lsl w0, w0, #1
     lsl w0, w0, w3
     orr w0, w0, w1
     ret
@@ -1568,8 +1572,9 @@ lr_stub_llvm_fshr_i32_end:
 lr_stub_llvm_fshr_i64_begin:
     and x2, x2, #63
     lsr x1, x1, x2
-    mov x3, #64
+    mov x3, #63
     sub x3, x3, x2
+    lsl x0, x0, #1
     lsl x0, x0, x3
     orr x0, x0, x1
     ret
