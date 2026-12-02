@@ -319,6 +319,55 @@ int test_target_x86_streaming_hooks_phi_smoke(void) {
     return 0;
 }
 
+/* A branch to a block that never received code must fail compile_end
+   instead of leaving the branch displacement unpatched. */
+int test_target_branch_to_unplaced_block_fails(void) {
+    const char *names[] = {"x86_64", "aarch64"};
+    for (size_t ti = 0; ti < sizeof(names) / sizeof(names[0]); ti++) {
+        const lr_target_t *t = lr_target_by_name(names[ti]);
+        lr_arena_t *module_arena = lr_arena_create(0);
+        lr_arena_t *compile_arena = lr_arena_create(0);
+        lr_module_t *m = NULL;
+        lr_compile_func_meta_t meta;
+        lr_operand_desc_t br_op;
+        lr_compile_inst_desc_t br_desc;
+        void *compile_ctx = NULL;
+        uint8_t code[4096];
+        size_t code_len = 0;
+
+        TEST_ASSERT(t != NULL, "target exists");
+        TEST_ASSERT(module_arena != NULL && compile_arena != NULL, "arena create");
+        m = lr_module_create(module_arena);
+        TEST_ASSERT(m != NULL, "module create");
+
+        memset(&meta, 0, sizeof(meta));
+        meta.ret_type = m->type_void;
+        meta.num_blocks = 2;
+        meta.next_vreg = 1;
+        meta.mode = LR_COMPILE_ISEL;
+        TEST_ASSERT_EQ(t->compile_begin(&compile_ctx, &meta, m, code, sizeof(code),
+                                        compile_arena), 0, "compile_begin succeeds");
+        TEST_ASSERT_EQ(t->compile_set_block(compile_ctx, 0), 0, "set block 0");
+
+        memset(&br_op, 0, sizeof(br_op));
+        br_op.kind = LR_OP_KIND_BLOCK;
+        br_op.block_id = 1;
+        memset(&br_desc, 0, sizeof(br_desc));
+        br_desc.op = LR_OP_BR;
+        br_desc.type = m->type_void;
+        br_desc.operands = &br_op;
+        br_desc.num_operands = 1;
+        TEST_ASSERT_EQ(t->compile_emit(compile_ctx, &br_desc), 0, "emit br to block 1");
+
+        TEST_ASSERT(t->compile_end(compile_ctx, &code_len) != 0,
+                    "compile_end rejects a branch to a block without code");
+
+        lr_arena_destroy(compile_arena);
+        lr_arena_destroy(module_arena);
+    }
+    return 0;
+}
+
 int test_target_aarch64_streaming_hooks_smoke(void) {
     lr_arena_t *module_arena = lr_arena_create(0);
     lr_module_t *m = NULL;

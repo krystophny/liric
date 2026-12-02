@@ -82,6 +82,7 @@ int test_target_streaming_entrypoints_available(void);
 int test_target_requires_full_streaming_hooks(void);
 int test_target_x86_streaming_hooks_isel_smoke(void);
 int test_target_x86_streaming_hooks_phi_smoke(void);
+int test_target_branch_to_unplaced_block_fails(void);
 int test_target_aarch64_streaming_hooks_smoke(void);
 int test_target_aarch64_streaming_fp_convert_ops(void);
 int test_target_riscv64_streaming_hooks_smoke(void);
@@ -397,6 +398,7 @@ int main(void) {
     RUN_TEST(test_target_requires_full_streaming_hooks);
     RUN_TEST(test_target_x86_streaming_hooks_isel_smoke);
     RUN_TEST(test_target_x86_streaming_hooks_phi_smoke);
+    RUN_TEST(test_target_branch_to_unplaced_block_fails);
     RUN_TEST(test_target_aarch64_streaming_hooks_smoke);
     RUN_TEST(test_target_aarch64_streaming_fp_convert_ops);
     RUN_TEST(test_target_riscv64_streaming_hooks_smoke);
