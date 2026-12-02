@@ -500,33 +500,6 @@ static bool fp_abi_two_lane_aggregate(const lr_type_t *type,
     return true;
 }
 
-static lr_func_t *find_module_function_for_call(x86_compile_ctx_t *cc,
-                                                const char *name) {
-    lr_func_t *best = NULL;
-    int best_score = -1;
-    if (!cc || !cc->mod || !name)
-        return NULL;
-    for (lr_func_t *f = cc->mod->first_func; f; f = f->next) {
-        int score = 0;
-        if (!f->name || strcmp(f->name, name) != 0)
-            continue;
-        if (!lr_call_matches_func(cc->current_inst, f))
-            continue;
-        if (f->first_block)
-            score += 4;
-        if (f->uses_llvm_abi)
-            score += 2;
-        if (!f->is_decl)
-            score += 1;
-        if (!best || score > best_score) {
-            best = f;
-            best_score = score;
-        }
-    }
-    return best;
-}
-
-
 static bool emit_copy_from_cached_scratch(x86_compile_ctx_t *ctx,
                                           uint32_t vreg, uint8_t dst_reg) {
     uint8_t src_reg;
@@ -1756,7 +1729,7 @@ static bool direct_call_uses_external_sysv_abi(x86_compile_ctx_t *cc,
                 callee_func = NULL;
             }
             if (sym_name) {
-                named_func = find_module_function_for_call(cc, sym_name);
+                named_func = lr_target_find_call_target(cc->mod, cc->current_inst, sym_name);
                 if (named_func && (!callee_func ||
                         (named_func->uses_llvm_abi && !callee_func->uses_llvm_abi) ||
                         (named_func->first_block && !callee_func->first_block))) {
@@ -1780,7 +1753,7 @@ static bool direct_call_uses_external_sysv_abi(x86_compile_ctx_t *cc,
             return !sym_defined;
         }
         if (!sym_name) return false;
-        callee_func = find_module_function_for_call(cc, sym_name);
+        callee_func = lr_target_find_call_target(cc->mod, cc->current_inst, sym_name);
         if (callee_func_out) *callee_func_out = callee_func;
         sym_defined = lr_target_module_defines_symbol(cc->mod, sym_name);
         if (callee_func) {
