@@ -27,18 +27,12 @@ typedef struct lr_platform_intrinsic_info {
     bool has_builtin;
 } lr_platform_intrinsic_info_t;
 
-/* Canonicalize an intrinsic symbol name (strips linker decoration prefixes). */
-const char *lr_platform_intrinsic_canonical_name(const char *name);
-
 /* Query registry metadata for an intrinsic symbol name. */
 int lr_platform_intrinsic_lookup(const char *name,
                                  lr_platform_intrinsic_info_t *out_info);
 
 /* Resolve intrinsic symbol address via libc/builtin/runtime-handle fallback. */
 void *lr_platform_intrinsic_resolve_addr(const char *name, void *runtime_handle);
-
-/* True when intrinsic is known by the platform compatibility layer. */
-bool lr_platform_intrinsic_is_supported(const char *name);
 
 /* Enumerate registered exact intrinsic names. */
 size_t lr_platform_intrinsic_registry_count(void);

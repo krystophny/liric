@@ -14,18 +14,6 @@ size_t lr_stencil_count_generated(void) {
 #endif
 }
 
-const lr_stencil_t *lr_stencil_at_generated(size_t index) {
-#ifdef LIRIC_HAVE_GENERATED_STENCILS
-    if (index >= lr_generated_stencils_count) {
-        return NULL;
-    }
-    return lr_generated_stencils[index];
-#else
-    (void)index;
-    return NULL;
-#endif
-}
-
 const lr_stencil_t *lr_stencil_lookup_generated(const char *name) {
 #ifdef LIRIC_HAVE_GENERATED_STENCILS
     size_t i;

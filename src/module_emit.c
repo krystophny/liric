@@ -107,16 +107,6 @@ int lr_emit_module_object_path_mode(lr_module_t *module,
     return 0;
 }
 
-int lr_emit_module_object_path(lr_module_t *module,
-                               const char *target_name,
-                               const char *path,
-                               char *err,
-                               size_t err_cap) {
-    return lr_emit_module_object_path_mode(module, target_name,
-                                           lr_compile_mode_from_env(),
-                                           path, 0, err, err_cap);
-}
-
 int lr_emit_module_object_stream(lr_module_t *module,
                                  const char *target_name,
                                  int opt_level,
@@ -217,14 +207,3 @@ int lr_emit_module_executable_path_mode(lr_module_t *module,
     return 0;
 }
 
-int lr_emit_module_executable_path(lr_module_t *module,
-                                   const char *target_name,
-                                   const char *path,
-                                   const char *entry,
-                                   char *err,
-                                   size_t err_cap) {
-    return lr_emit_module_executable_path_mode(module, target_name,
-                                               lr_compile_mode_from_env(),
-                                               path, entry, 0,
-                                               err, err_cap);
-}

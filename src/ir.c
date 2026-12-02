@@ -948,16 +948,6 @@ lr_operand_t lr_op_imm_f64(double val, lr_type_t *type) {
     };
 }
 
-lr_operand_t lr_op_imm_f128(const uint8_t bits[16], lr_type_t *type) {
-    lr_operand_t op;
-    memset(&op, 0, sizeof(op));
-    op.kind = LR_VAL_IMM_F128;
-    op.type = type;
-    if (bits)
-        memcpy(op.imm_f128, bits, sizeof(op.imm_f128));
-    return op;
-}
-
 lr_operand_t lr_op_block(uint32_t id) {
     return (lr_operand_t){
         .kind = LR_VAL_BLOCK, .block_id = id, .global_offset = 0
@@ -3727,11 +3717,6 @@ done:
     lr_dump_flags_current = saved_dump_flags;
 }
 
-void lr_dump_inst(const lr_inst_t *inst, const lr_module_t *m,
-                  const lr_func_t *f, FILE *out) {
-    lr_dump_inst_opts(inst, m, f, out, 0);
-}
-
 /* ---- Module merge ------------------------------------------------------ */
 
 static lr_func_t *merge_find_func(lr_module_t *m, const char *name) {
@@ -4628,10 +4613,6 @@ void lr_dump_global_opts(const lr_module_t *m, const lr_global_t *g, FILE *out,
 
 done:
     lr_dump_flags_current = saved_dump_flags;
-}
-
-void lr_dump_global(const lr_module_t *m, const lr_global_t *g, FILE *out) {
-    lr_dump_global_opts(m, g, out, 0);
 }
 
 static bool call_target_name_provided(const lr_module_t *m, const char *name) {

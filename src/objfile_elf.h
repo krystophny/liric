@@ -28,6 +28,5 @@ int write_elf_executable_riscv64(FILE *out, const uint8_t *code, size_t code_siz
 
 lr_reloc_mapped_t elf_reloc_x86_64(uint8_t liric_type);
 lr_reloc_mapped_t elf_reloc_aarch64(uint8_t liric_type);
-lr_reloc_mapped_t elf_reloc_riscv64(uint8_t liric_type);
 
 #endif

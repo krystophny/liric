@@ -752,10 +752,6 @@ static bool is_target_lowered_intrinsic(const char *name) {
            starts_with(name, "llvm.va_copy");
 }
 
-const char *lr_platform_intrinsic_canonical_name(const char *name) {
-    return normalize_intrinsic_name(name);
-}
-
 int lr_platform_intrinsic_lookup(const char *name,
                                  lr_platform_intrinsic_info_t *out_info) {
     const char *canonical = normalize_intrinsic_name(name);
@@ -848,13 +844,6 @@ void *lr_platform_intrinsic_resolve_addr(const char *name, void *runtime_handle)
         return addr;
 
     return NULL;
-}
-
-bool lr_platform_intrinsic_is_supported(const char *name) {
-    lr_platform_intrinsic_info_t info;
-    if (lr_platform_intrinsic_lookup(name, &info) == 0)
-        return false;
-    return info.known;
 }
 
 size_t lr_platform_intrinsic_registry_count(void) {
