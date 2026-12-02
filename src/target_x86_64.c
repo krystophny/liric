@@ -26,36 +26,13 @@
 #define FP_SCRATCH0  X86_XMM0
 #define FP_SCRATCH1  X86_XMM1
 
-typedef struct {
-    size_t pos;
-    size_t target_pos_hint;
-    uint32_t target;
-    uint32_t source;
-} x86_fixup_t;
-
 /* Backend-local compile context replacing the old MIR linked-list state */
 typedef struct {
     uint8_t *buf;
     size_t buflen;
     size_t pos;
-    uint32_t stack_size;
-    int32_t *stack_slots;
-    uint32_t *stack_slot_sizes;
-    uint32_t num_stack_slots;
-    int32_t *static_alloca_offsets;
-    uint32_t num_static_alloca_offsets;
-    size_t *block_offsets;
-    size_t *block_entry_offsets;
-    uint32_t num_block_offsets;
-    x86_fixup_t *fixups;
-    uint32_t num_fixups;
-    uint32_t fixup_cap;
-    lr_arena_t *arena;
-    lr_objfile_ctx_t *obj_ctx;
+    lr_target_frame_t frame;
     lr_module_t *mod;
-    uint8_t *sym_defined;
-    lr_func_t **sym_funcs;
-    uint32_t sym_count;
     uint32_t rax_holds_vreg;
     uint32_t rcx_holds_vreg;
     lr_inst_t *current_inst;
@@ -95,12 +72,6 @@ static void set_cached_reg_vreg(x86_compile_ctx_t *ctx, uint8_t reg, uint32_t vr
     if (reg == X86_RCX) ctx->rcx_holds_vreg = vreg;
 }
 
-static size_t align_up(size_t value, size_t align) {
-    if (align <= 1)
-        return value;
-    return ((value + align - 1) / align) * align;
-}
-
 static bool x86_is_llvm_va_start_name(const char *name) {
     return name && strncmp(name, "llvm.va_start", 13) == 0;
 }
@@ -116,9 +87,9 @@ static bool x86_is_llvm_va_copy_name(const char *name) {
 static int32_t alloc_temp_slot(x86_compile_ctx_t *ctx, size_t size, size_t align) {
     if (size < 8) size = 8;
     if (align < 8) align = 8;
-    ctx->stack_size = (uint32_t)align_up(ctx->stack_size, align);
-    ctx->stack_size += (uint32_t)size;
-    return -(int32_t)ctx->stack_size;
+    ctx->frame.stack_size = (uint32_t)lr_target_align_up(ctx->frame.stack_size, align);
+    ctx->frame.stack_size += (uint32_t)size;
+    return -(int32_t)ctx->frame.stack_size;
 }
 
 static bool uses_internal_sret_abi(const lr_type_t *type) {
@@ -131,60 +102,11 @@ static bool uses_internal_sret_abi(const lr_type_t *type) {
     return sz > 8;
 }
 
-/* Allocate a stack slot for a vreg, return rbp offset (negative). */
-static int32_t alloc_slot(x86_compile_ctx_t *ctx, uint32_t vreg,
-                          size_t size, size_t align) {
-    while (vreg >= ctx->num_stack_slots) {
-        uint32_t old = ctx->num_stack_slots;
-        uint32_t new_cap = old == 0 ? 64 : old * 2;
-        int32_t *ns = lr_arena_array_uninit(ctx->arena, int32_t, new_cap);
-        uint32_t *ss = lr_arena_array_uninit(ctx->arena, uint32_t, new_cap);
-        if (old > 0) memcpy(ns, ctx->stack_slots, old * sizeof(int32_t));
-        if (old > 0) memcpy(ss, ctx->stack_slot_sizes, old * sizeof(uint32_t));
-        for (uint32_t i = old; i < new_cap; i++) {
-            ns[i] = 0;
-            ss[i] = 0;
-        }
-        ctx->stack_slots = ns;
-        ctx->stack_slot_sizes = ss;
-        ctx->num_stack_slots = new_cap;
-    }
-
-    if (ctx->stack_slots[vreg] != 0) {
-        if ((uint32_t)size <= ctx->stack_slot_sizes[vreg])
-            return ctx->stack_slots[vreg];
-        /* Existing slot too small — allocate a larger one (old becomes dead) */
-    }
-
-    if (size < 8) size = 8;
-    if (align < 8) align = 8;
-    ctx->stack_size = (uint32_t)align_up(ctx->stack_size, align);
-    ctx->stack_size += (uint32_t)size;
-    int32_t offset = -(int32_t)ctx->stack_size;
-    ctx->stack_slots[vreg] = offset;
-    ctx->stack_slot_sizes[vreg] = (uint32_t)size;
-    return offset;
-}
-
 /* ---- Encoding helpers (pure byte-writing, unchanged) ---- */
 
 static void emit_byte(uint8_t *buf, size_t *pos, size_t len, uint8_t b) {
     if (*pos < len) buf[*pos] = b;
     (*pos)++;
-}
-
-static void emit_u32(uint8_t *buf, size_t *pos, size_t len, uint32_t v) {
-    for (int i = 0; i < 4; i++)
-        emit_byte(buf, pos, len, (uint8_t)(v >> (i * 8)));
-}
-
-static void patch_u32(uint8_t *buf, size_t len, size_t pos, uint32_t v) {
-    if (pos + 4 > len)
-        return;
-    buf[pos + 0] = (uint8_t)(v >> 0);
-    buf[pos + 1] = (uint8_t)(v >> 8);
-    buf[pos + 2] = (uint8_t)(v >> 16);
-    buf[pos + 3] = (uint8_t)(v >> 24);
 }
 
 static void emit_u64(uint8_t *buf, size_t *pos, size_t len, uint64_t v) {
@@ -243,7 +165,7 @@ static void encode_mem(uint8_t *buf, size_t *pos, size_t len,
     if (mod == 1)
         emit_byte(buf, pos, len, (uint8_t)(int8_t)disp);
     else if (mod == 2)
-        emit_u32(buf, pos, len, (uint32_t)disp);
+        lr_target_emit_u32(buf, pos, len, (uint32_t)disp);
 }
 
 static uint8_t lr_cc_to_x86(uint8_t cc) {
@@ -293,7 +215,7 @@ static void encode_sse_mem(uint8_t *buf, size_t *pos, size_t len,
     if (mod == 1)
         emit_byte(buf, pos, len, (uint8_t)(int8_t)disp);
     else if (mod == 2)
-        emit_u32(buf, pos, len, (uint32_t)disp);
+        lr_target_emit_u32(buf, pos, len, (uint32_t)disp);
 }
 
 static void emit_setcc_byte(uint8_t *buf, size_t *pos, size_t len,
@@ -382,21 +304,21 @@ static void emit_load_slot(x86_compile_ctx_t *ctx, uint32_t vreg, uint8_t reg) {
        unreachable code (e.g., placed after a deferred branch) but later
        instructions reference the vreg. */
     int32_t alloca_off = lr_target_lookup_static_alloca_offset(
-        ctx->static_alloca_offsets, ctx->num_static_alloca_offsets, vreg);
+        ctx->frame.static_alloca_offsets, ctx->frame.num_static_alloca_offsets, vreg);
     if (alloca_off != 0) {
         encode_mem(ctx->buf, &ctx->pos, ctx->buflen, 0x8D,
                    reg, X86_RBP, alloca_off, 8);
         set_cached_reg_vreg(ctx, reg, vreg);
         return;
     }
-    int32_t off = alloc_slot(ctx, vreg, 8, 8);
+    int32_t off = lr_target_alloc_slot(&ctx->frame, vreg, 8, 8);
     encode_mem(ctx->buf, &ctx->pos, ctx->buflen, 0x8B, reg, X86_RBP, off, 8);
     set_cached_reg_vreg(ctx, reg, vreg);
 }
 
 /* Emit: mov [rbp + offset], reg (store reg to vreg stack slot) */
 static void emit_store_slot(x86_compile_ctx_t *ctx, uint32_t vreg, uint8_t reg) {
-    int32_t off = alloc_slot(ctx, vreg, 8, 8);
+    int32_t off = lr_target_alloc_slot(&ctx->frame, vreg, 8, 8);
     encode_mem(ctx->buf, &ctx->pos, ctx->buflen, 0x89, reg, X86_RBP, off, 8);
     set_cached_reg_vreg(ctx, reg, vreg);
 }
@@ -416,7 +338,7 @@ static void emit_mov_imm(x86_compile_ctx_t *ctx, uint8_t dst, int64_t imm,
         emit_byte(ctx->buf, &ctx->pos, ctx->buflen, rex(true, false, false, dst >= 8));
         emit_byte(ctx->buf, &ctx->pos, ctx->buflen, 0xC7);
         emit_byte(ctx->buf, &ctx->pos, ctx->buflen, modrm(3, 0, dst));
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)(int32_t)imm);
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)(int32_t)imm);
     } else {
         emit_byte(ctx->buf, &ctx->pos, ctx->buflen, rex(true, false, false, dst >= 8));
         emit_byte(ctx->buf, &ctx->pos, ctx->buflen, (uint8_t)(0xB8 + (dst & 7)));
@@ -439,20 +361,12 @@ static void emit_add_imm(x86_compile_ctx_t *ctx, uint8_t dst, int64_t imm) {
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, 0x81);
     if (imm >= 0) {
         emit_byte(ctx->buf, &ctx->pos, ctx->buflen, modrm(3, 0, dst)); /* ADD */
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)(int32_t)imm);
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)(int32_t)imm);
     } else {
         emit_byte(ctx->buf, &ctx->pos, ctx->buflen, modrm(3, 5, dst)); /* SUB */
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)(int32_t)(-imm));
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)(int32_t)(-imm));
     }
     invalidate_cached_reg(ctx, dst);
-}
-
-static void attach_obj_symbol_meta_cache(x86_compile_ctx_t *ctx) {
-    if (!ctx || !ctx->obj_ctx)
-        return;
-    ctx->sym_defined = ctx->obj_ctx->module_sym_defined;
-    ctx->sym_funcs = ctx->obj_ctx->module_sym_funcs;
-    ctx->sym_count = ctx->obj_ctx->module_sym_count;
 }
 
 static bool fp_abi_two_lane_aggregate(const lr_type_t *type,
@@ -529,7 +443,7 @@ static void emit_load_operand(x86_compile_ctx_t *ctx,
         emit_mov_imm(ctx, reg, op->imm_i64, preserve_flags);
     } else if (op->kind == LR_VAL_VREG) {
         int32_t static_alloca_off = lr_target_lookup_static_alloca_offset(
-            ctx->static_alloca_offsets, ctx->num_static_alloca_offsets,
+            ctx->frame.static_alloca_offsets, ctx->frame.num_static_alloca_offsets,
             op->vreg);
         if (static_alloca_off != 0) {
             encode_mem(ctx->buf, &ctx->pos, ctx->buflen, 0x8D, reg,
@@ -557,7 +471,7 @@ static void emit_load_operand(x86_compile_ctx_t *ctx,
         emit_mov_imm(ctx, reg, imm_bits, preserve_flags);
     } else if (op->kind == LR_VAL_NULL || op->kind == LR_VAL_UNDEF) {
         emit_mov_imm(ctx, reg, 0, preserve_flags);
-    } else if (op->kind == LR_VAL_GLOBAL && ctx->jit && !ctx->obj_ctx) {
+    } else if (op->kind == LR_VAL_GLOBAL && ctx->jit && !ctx->frame.obj_ctx) {
         const char *sym_name = lr_module_symbol_name(ctx->mod,
                                                       op->global_id);
         void *addr = NULL;
@@ -568,14 +482,14 @@ static void emit_load_operand(x86_compile_ctx_t *ctx,
             val += op->global_offset;
         emit_mov_imm(ctx, reg, val, preserve_flags);
         invalidate_cached_reg(ctx, reg);
-    } else if (op->kind == LR_VAL_GLOBAL && ctx->obj_ctx) {
+    } else if (op->kind == LR_VAL_GLOBAL && ctx->frame.obj_ctx) {
         const char *sym_name = lr_module_symbol_name(ctx->mod,
                                                       op->global_id);
         if (!sym_name) {
             emit_mov_imm(ctx, reg, 0, preserve_flags);
             return;
         }
-        uint32_t sym_idx = lr_obj_ensure_symbol(ctx->obj_ctx, sym_name,
+        uint32_t sym_idx = lr_obj_ensure_symbol(ctx->frame.obj_ctx, sym_name,
                                                 false, 0, 0);
         if (sym_idx == UINT32_MAX) {
             emit_mov_imm(ctx, reg, 0, preserve_flags);
@@ -596,13 +510,13 @@ static void emit_load_operand(x86_compile_ctx_t *ctx,
             emit_byte(ctx->buf, &ctx->pos, ctx->buflen,
                       modrm(0, reg, 5)); /* mod=00, rm=5 = RIP-relative */
             size_t disp_off = ctx->pos;
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
-            lr_obj_add_reloc(ctx->obj_ctx, (uint32_t)disp_off, sym_idx,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
+            lr_obj_add_reloc(ctx->frame.obj_ctx, (uint32_t)disp_off, sym_idx,
                              LR_RELOC_X86_64_GOTPCREL);
         } else {
             bool defined = false;
-            if (op->global_id < ctx->sym_count)
-                defined = ctx->sym_defined[op->global_id] != 0;
+            if (op->global_id < ctx->frame.sym_count)
+                defined = ctx->frame.sym_defined[op->global_id] != 0;
             else
                 defined = lr_target_module_defines_symbol(ctx->mod, sym_name);
 
@@ -614,8 +528,8 @@ static void emit_load_operand(x86_compile_ctx_t *ctx,
                 emit_byte(ctx->buf, &ctx->pos, ctx->buflen,
                           modrm(0, reg, 5)); /* mod=00, rm=5 = RIP-relative */
                 size_t disp_off = ctx->pos;
-                emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
-                lr_obj_add_reloc(ctx->obj_ctx, (uint32_t)disp_off, sym_idx,
+                lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
+                lr_obj_add_reloc(ctx->frame.obj_ctx, (uint32_t)disp_off, sym_idx,
                                  LR_RELOC_X86_64_PC32);
             } else {
                 /* MOV reg, [RIP + disp32] for GOT entry (external symbols) */
@@ -625,8 +539,8 @@ static void emit_load_operand(x86_compile_ctx_t *ctx,
                 emit_byte(ctx->buf, &ctx->pos, ctx->buflen,
                           modrm(0, reg, 5));
                 size_t disp_off = ctx->pos;
-                emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
-                lr_obj_add_reloc(ctx->obj_ctx, (uint32_t)disp_off, sym_idx,
+                lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
+                lr_obj_add_reloc(ctx->frame.obj_ctx, (uint32_t)disp_off, sym_idx,
                                  LR_RELOC_X86_64_GOTPCREL);
             }
         }
@@ -642,7 +556,7 @@ static void emit_load_operand(x86_compile_ctx_t *ctx,
 
 static void emit_load_fp_slot(x86_compile_ctx_t *ctx,
                                uint32_t vreg, uint8_t fpreg, uint8_t fsize) {
-    int32_t off = alloc_slot(ctx, vreg, 8, 8);
+    int32_t off = lr_target_alloc_slot(&ctx->frame, vreg, 8, 8);
     uint8_t prefix = (fsize == 8) ? 0xF2 : 0xF3;
     encode_sse_mem(ctx->buf, &ctx->pos, ctx->buflen, prefix, 0x10, 0,
                    fpreg, X86_RBP, off);
@@ -650,7 +564,7 @@ static void emit_load_fp_slot(x86_compile_ctx_t *ctx,
 
 static void emit_store_fp_slot(x86_compile_ctx_t *ctx,
                                 uint32_t vreg, uint8_t fpreg, uint8_t fsize) {
-    int32_t off = alloc_slot(ctx, vreg, 8, 8);
+    int32_t off = lr_target_alloc_slot(&ctx->frame, vreg, 8, 8);
     uint8_t prefix = (fsize == 8) ? 0xF2 : 0xF3;
     encode_sse_mem(ctx->buf, &ctx->pos, ctx->buflen, prefix, 0x11, 0,
                    fpreg, X86_RBP, off);
@@ -742,9 +656,9 @@ static void x86_fpagg_init_src(x86_compile_ctx_t *cc, const lr_operand_t *op,
     }
     if (op->kind == LR_VAL_VREG) {
         size_t src_sz = 0;
-        int32_t src_off = alloc_slot(cc, op->vreg, 8, 8);
-        if (op->vreg < cc->num_stack_slots)
-            src_sz = cc->stack_slot_sizes[op->vreg];
+        int32_t src_off = lr_target_alloc_slot(&cc->frame, op->vreg, 8, 8);
+        if (op->vreg < cc->frame.num_stack_slots)
+            src_sz = cc->frame.stack_slot_sizes[op->vreg];
         if (src_sz >= total_sz) {
             out->rbp_off = src_off;
             return;
@@ -830,7 +744,7 @@ static size_t emit_prologue(x86_compile_ctx_t *ctx) {
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, modrm(3, 5, X86_RSP));
     {
         size_t imm_pos = ctx->pos;
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
         return imm_pos;
     }
 }
@@ -997,7 +911,7 @@ static void emit_movzx_mem(x86_compile_ctx_t *ctx, uint8_t dst, uint8_t base,
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, modrm(mod, dst, base));
     if ((base & 7) == 4) emit_byte(ctx->buf, &ctx->pos, ctx->buflen, 0x24);
     if (mod == 1) emit_byte(ctx->buf, &ctx->pos, ctx->buflen, (uint8_t)(int8_t)disp);
-    else if (mod == 2) emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)disp);
+    else if (mod == 2) lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)disp);
     invalidate_cached_reg(ctx, dst);
 }
 
@@ -1064,29 +978,8 @@ static void emit_mem_zero_base(x86_compile_ctx_t *ctx, uint8_t dst_base,
 
 static void emit_load_vreg_mem_sized(x86_compile_ctx_t *ctx, uint32_t src_vreg,
                                      int32_t add_off, uint8_t reg, uint8_t size) {
-    int32_t src_off = alloc_slot(ctx, src_vreg, 8, 8) + add_off;
+    int32_t src_off = lr_target_alloc_slot(&ctx->frame, src_vreg, 8, 8) + add_off;
     emit_mem_load_sized(ctx, reg, X86_RBP, src_off, size);
-}
-
-static size_t vreg_slot_size(const x86_compile_ctx_t *ctx, uint32_t vreg) {
-    if (!ctx || vreg >= ctx->num_stack_slots || ctx->stack_slot_sizes[vreg] == 0)
-        return 8;
-    return (size_t)ctx->stack_slot_sizes[vreg];
-}
-
-static bool vreg_uses_indirect_aggregate_storage(x86_compile_ctx_t *ctx,
-                                                 uint32_t vreg,
-                                                 size_t logical_size) {
-    int32_t alloca_off;
-    size_t slot_sz;
-    if (!ctx || logical_size <= 8)
-        return false;
-    alloca_off = lr_target_lookup_static_alloca_offset(
-        ctx->static_alloca_offsets, ctx->num_static_alloca_offsets, vreg);
-    if (alloca_off != 0)
-        return false;
-    slot_sz = vreg_slot_size(ctx, vreg);
-    return slot_sz == 8;
 }
 
 static void emit_copy_vreg_value_bytes_to_base(x86_compile_ctx_t *ctx,
@@ -1101,15 +994,15 @@ static void emit_copy_vreg_value_bytes_to_base(x86_compile_ctx_t *ctx,
         return;
 
     alloca_off = lr_target_lookup_static_alloca_offset(
-        ctx->static_alloca_offsets, ctx->num_static_alloca_offsets, src_vreg);
+        ctx->frame.static_alloca_offsets, ctx->frame.num_static_alloca_offsets, src_vreg);
     if (alloca_off != 0) {
         emit_mem_copy_base_to_base(ctx, dst_base, dst_disp,
                                    X86_RBP, alloca_off, value_sz);
         return;
     }
 
-    src_off = alloc_slot(ctx, src_vreg, 8, 8);
-    src_sz = vreg_slot_size(ctx, src_vreg);
+    src_off = lr_target_alloc_slot(&ctx->frame, src_vreg, 8, 8);
+    src_sz = lr_target_vreg_slot_size(&ctx->frame, src_vreg);
     if (src_sz >= value_sz) {
         emit_mem_copy_base_to_base(ctx, dst_base, dst_disp,
                                    X86_RBP, src_off, value_sz);
@@ -1136,7 +1029,7 @@ static void emit_copy_vreg_value_bytes_to_base(x86_compile_ctx_t *ctx,
 static void emit_phi_copy_value(x86_compile_ctx_t *cc,
                                 uint32_t dest_vreg,
                                 const lr_operand_t *src_op) {
-    size_t dst_sz = vreg_slot_size(cc, dest_vreg);
+    size_t dst_sz = lr_target_vreg_slot_size(&cc->frame, dest_vreg);
     int32_t dst_off;
     if (!cc || !src_op)
         return;
@@ -1146,7 +1039,7 @@ static void emit_phi_copy_value(x86_compile_ctx_t *cc,
         return;
     }
 
-    dst_off = alloc_slot(cc, dest_vreg, dst_sz, 8);
+    dst_off = lr_target_alloc_slot(&cc->frame, dest_vreg, dst_sz, 8);
     if (src_op->kind == LR_VAL_VREG) {
         emit_copy_vreg_value_bytes_to_base(cc, src_op->vreg, dst_sz,
                                            X86_RBP, dst_off);
@@ -1165,18 +1058,18 @@ static void emit_phi_copy_value(x86_compile_ctx_t *cc,
 static void emit_jmp_sourced(x86_compile_ctx_t *ctx, uint32_t target_block,
                              uint32_t source_block) {
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, 0xE9);
-    if (ctx->num_fixups < ctx->fixup_cap) {
-        ctx->fixups[ctx->num_fixups].pos = ctx->pos;
-        if (target_block < ctx->num_block_offsets)
-            ctx->fixups[ctx->num_fixups].target_pos_hint =
-                ctx->block_entry_offsets[target_block];
+    if (ctx->frame.num_fixups < ctx->frame.fixup_cap) {
+        ctx->frame.fixups[ctx->frame.num_fixups].pos = ctx->pos;
+        if (target_block < ctx->frame.num_block_offsets)
+            ctx->frame.fixups[ctx->frame.num_fixups].target_pos_hint =
+                ctx->frame.block_entry_offsets[target_block];
         else
-            ctx->fixups[ctx->num_fixups].target_pos_hint = SIZE_MAX;
-        ctx->fixups[ctx->num_fixups].target = target_block;
-        ctx->fixups[ctx->num_fixups].source = source_block;
-        ctx->num_fixups++;
+            ctx->frame.fixups[ctx->frame.num_fixups].target_pos_hint = SIZE_MAX;
+        ctx->frame.fixups[ctx->frame.num_fixups].target = target_block;
+        ctx->frame.fixups[ctx->frame.num_fixups].source = source_block;
+        ctx->frame.num_fixups++;
     }
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0);
 }
 
 static void emit_jmp(x86_compile_ctx_t *ctx, uint32_t target_block) {
@@ -1193,14 +1086,14 @@ static void emit_frame_alloc(x86_compile_ctx_t *ctx, uint32_t bytes) {
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, rex(true, false, false, false));
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, 0x81);
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, modrm(3, 5, X86_RSP));
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, bytes);
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, bytes);
 }
 
 static void emit_frame_free(x86_compile_ctx_t *ctx, uint32_t bytes) {
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, rex(true, false, false, false));
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, 0x81);
     emit_byte(ctx->buf, &ctx->pos, ctx->buflen, modrm(3, 0, X86_RSP));
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, bytes);
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, bytes);
 }
 
 /* SSE2 FP arithmetic helpers */
@@ -1259,7 +1152,7 @@ static void emit_x87_mem(x86_compile_ctx_t *ctx, uint8_t opcode,
     if (mod == 1)
         emit_byte(ctx->buf, &ctx->pos, ctx->buflen, (uint8_t)(int8_t)disp);
     else if (mod == 2)
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)disp);
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, (uint32_t)disp);
 }
 
 static void emit_x87_fild_qword(x86_compile_ctx_t *ctx, uint8_t base, int32_t disp) {
@@ -1325,14 +1218,6 @@ static void emit_cmovcc(x86_compile_ctx_t *ctx, uint8_t cc, uint8_t dst,
 
 /* ---- Streaming direct-emission ISel ------------------------------------ */
 
-typedef struct x86_stream_phi_copy {
-    uint32_t pred_block_id;
-    uint32_t succ_block_id;
-    uint32_t dest_vreg;
-    lr_operand_t src_op;
-    bool emitted;
-} x86_stream_phi_copy_t;
-
 /* Saved terminator for deferred emission (allows phi copies registered
    after the terminator to be included when the next block starts). */
 typedef struct x86_deferred_term {
@@ -1353,115 +1238,13 @@ typedef struct x86_direct_ctx {
     bool block_offset_pending;
     uint32_t next_vreg;
     lr_type_t *ret_type;
-    x86_stream_phi_copy_t *phi_copies;
+    lr_target_phi_copy_t *phi_copies;
     uint32_t phi_copy_count;
     uint32_t phi_copy_cap;
     x86_deferred_term_t deferred;
 } x86_direct_ctx_t;
 
-static lr_operand_t operand_from_desc(const lr_operand_desc_t *desc) {
-    lr_operand_t out;
-    memset(&out, 0, sizeof(out));
-    if (!desc) {
-        out.kind = LR_VAL_UNDEF;
-        return out;
-    }
-    out.kind = (lr_operand_kind_t)desc->kind;
-    out.type = desc->type;
-    out.global_offset = desc->global_offset;
-    switch (desc->kind) {
-    case LR_OP_KIND_VREG:
-        out.vreg = desc->vreg;
-        break;
-    case LR_OP_KIND_IMM_I64:
-        out.imm_i64 = desc->imm_i64;
-        break;
-    case LR_OP_KIND_IMM_F64:
-        out.imm_f64 = desc->imm_f64;
-        break;
-    case LR_OP_KIND_BLOCK:
-        out.block_id = desc->block_id;
-        break;
-    case LR_OP_KIND_GLOBAL:
-        out.global_id = desc->global_id;
-        break;
-    default:
-        break;
-    }
-    return out;
-}
-
-static void direct_note_vregs(x86_direct_ctx_t *ctx,
-                              const lr_compile_inst_desc_t *desc) {
-    if (desc->dest != 0 && desc->dest >= ctx->next_vreg)
-        ctx->next_vreg = desc->dest + 1u;
-    for (uint32_t i = 0; i < desc->num_operands; i++) {
-        if (desc->operands[i].kind == LR_OP_KIND_VREG &&
-            desc->operands[i].vreg >= ctx->next_vreg)
-            ctx->next_vreg = desc->operands[i].vreg + 1u;
-    }
-}
-
-static int direct_ensure_fixup_cap(x86_direct_ctx_t *ctx) {
-    x86_compile_ctx_t *cc = &ctx->cc;
-    if (cc->num_fixups < cc->fixup_cap)
-        return 0;
-    uint32_t new_cap = cc->fixup_cap == 0 ? 16u : cc->fixup_cap * 2u;
-    x86_fixup_t *nf = lr_arena_array_uninit(cc->arena, x86_fixup_t, new_cap);
-    if (!nf)
-        return -1;
-    if (cc->fixup_cap > 0)
-        memcpy(nf, cc->fixups, sizeof(x86_fixup_t) * cc->fixup_cap);
-    cc->fixups = nf;
-    cc->fixup_cap = new_cap;
-    return 0;
-}
-
-static int direct_ensure_block_offsets(x86_direct_ctx_t *ctx,
-                                       uint32_t block_id) {
-    x86_compile_ctx_t *cc = &ctx->cc;
-    if (block_id < cc->num_block_offsets)
-        return 0;
-    uint32_t new_cap = cc->num_block_offsets == 0 ? 8u : cc->num_block_offsets;
-    while (new_cap <= block_id)
-        new_cap *= 2u;
-    size_t *nb = lr_arena_array_uninit(cc->arena, size_t, new_cap);
-    size_t *ne = lr_arena_array_uninit(cc->arena, size_t, new_cap);
-    if (!nb || !ne)
-        return -1;
-    if (cc->num_block_offsets > 0) {
-        memcpy(nb, cc->block_offsets,
-               sizeof(size_t) * cc->num_block_offsets);
-        memcpy(ne, cc->block_entry_offsets,
-               sizeof(size_t) * cc->num_block_offsets);
-    }
-    for (uint32_t i = cc->num_block_offsets; i < new_cap; i++)
-        nb[i] = SIZE_MAX;
-    for (uint32_t i = cc->num_block_offsets; i < new_cap; i++)
-        ne[i] = SIZE_MAX;
-    cc->block_offsets = nb;
-    cc->block_entry_offsets = ne;
-    cc->num_block_offsets = new_cap;
-    return 0;
-}
-
-static int direct_ensure_phi_copy_cap(x86_direct_ctx_t *ctx) {
-    if (ctx->phi_copy_count < ctx->phi_copy_cap)
-        return 0;
-    uint32_t new_cap = ctx->phi_copy_cap == 0 ? 8u : ctx->phi_copy_cap * 2u;
-    x86_stream_phi_copy_t *np = lr_arena_array_uninit(
-        ctx->cc.arena, x86_stream_phi_copy_t, new_cap);
-    if (!np)
-        return -1;
-    if (ctx->phi_copy_cap > 0)
-        memcpy(np, ctx->phi_copies,
-               sizeof(x86_stream_phi_copy_t) * ctx->phi_copy_cap);
-    ctx->phi_copies = np;
-    ctx->phi_copy_cap = new_cap;
-    return 0;
-}
-
-static bool direct_phi_copy_matches_edge(const x86_stream_phi_copy_t *copy,
+static bool direct_phi_copy_matches_edge(const lr_target_phi_copy_t *copy,
                                          uint32_t pred,
                                          uint32_t succ,
                                          bool only_unemitted) {
@@ -1494,13 +1277,13 @@ static void direct_emit_phi_copies_for_edge(x86_direct_ctx_t *ctx,
             continue;
 
         src_op = &ctx->phi_copies[i].src_op;
-        dst_sz = vreg_slot_size(cc, ctx->phi_copies[i].dest_vreg);
+        dst_sz = lr_target_vreg_slot_size(&cc->frame, ctx->phi_copies[i].dest_vreg);
         if (dst_sz < 8)
             dst_sz = 8;
 
         tmp_vreg = stage_base + staged;
         ctx->next_vreg = tmp_vreg + 1u;
-        tmp_off = alloc_slot(cc, tmp_vreg, dst_sz, 8);
+        tmp_off = lr_target_alloc_slot(&cc->frame, tmp_vreg, dst_sz, 8);
 
         if (dst_sz <= 8) {
             emit_load_operand(cc, src_op, X86_RAX);
@@ -1562,17 +1345,17 @@ static int flush_deferred_terminator(x86_direct_ctx_t *ctx) {
             if (dt->ops[0].kind == LR_VAL_VREG) {
                 uint32_t vreg = dt->ops[0].vreg;
                 int32_t alloca_off = lr_target_lookup_static_alloca_offset(
-                    cc->static_alloca_offsets,
-                    cc->num_static_alloca_offsets, vreg);
+                    cc->frame.static_alloca_offsets,
+                    cc->frame.num_static_alloca_offsets, vreg);
                 if (alloca_off != 0) {
                     emit_mem_copy_base_to_base(cc, X86_RDI, 0,
                                                X86_RBP, alloca_off,
                                                ret_sz);
                 } else {
                     size_t src_sz = 0;
-                    int32_t src_off = alloc_slot(cc, vreg, 8, 8);
-                    if (vreg < cc->num_stack_slots)
-                        src_sz = cc->stack_slot_sizes[vreg];
+                    int32_t src_off = lr_target_alloc_slot(&cc->frame, vreg, 8, 8);
+                    if (vreg < cc->frame.num_stack_slots)
+                        src_sz = cc->frame.stack_slot_sizes[vreg];
                     if (src_sz >= ret_sz) {
                         emit_mem_copy_base_to_base(cc, X86_RDI, 0,
                                                    X86_RBP, src_off,
@@ -1646,7 +1429,7 @@ static int flush_deferred_terminator(x86_direct_ctx_t *ctx) {
     case LR_OP_BR: {
         direct_emit_phi_copies_for_edge(ctx, dt->block_id,
                                         dt->ops[0].block_id, false);
-        if (direct_ensure_fixup_cap(ctx) != 0) return -1;
+        if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0) return -1;
         uint32_t target_id = dt->ops[0].block_id;
         emit_jmp_sourced(cc, target_id, dt->block_id);
         break;
@@ -1671,10 +1454,10 @@ static int flush_deferred_terminator(x86_direct_ctx_t *ctx) {
         emit_byte(cc->buf, &cc->pos, cc->buflen, 0x0F);
         emit_byte(cc->buf, &cc->pos, cc->buflen, (uint8_t)(0x80 + x86cc));
         jcc_disp_pos = cc->pos;
-        emit_u32(cc->buf, &cc->pos, cc->buflen, 0);
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen, 0);
 
         direct_emit_phi_copies_for_edge(ctx, dt->block_id, false_id, false);
-        if (direct_ensure_fixup_cap(ctx) != 0) return -1;
+        if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0) return -1;
         emit_jmp_sourced(cc, false_id, dt->block_id);
 
         true_path_pos = cc->pos;
@@ -1691,7 +1474,7 @@ static int flush_deferred_terminator(x86_direct_ctx_t *ctx) {
            scratch-register cache left behind by the branch condition. */
         invalidate_cached_gprs(cc);
         direct_emit_phi_copies_for_edge(ctx, dt->block_id, true_id, false);
-        if (direct_ensure_fixup_cap(ctx) != 0) return -1;
+        if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0) return -1;
         emit_jmp_sourced(cc, true_id, dt->block_id);
         break;
     }
@@ -1719,10 +1502,10 @@ static bool direct_call_uses_external_sysv_abi(x86_compile_ctx_t *cc,
 
     if (callee_op->kind == LR_VAL_GLOBAL) {
         sym_name = lr_module_symbol_name(cc->mod, callee_op->global_id);
-        if (callee_op->global_id < cc->sym_count) {
-            sym_defined = cc->sym_defined &&
-                          cc->sym_defined[callee_op->global_id] != 0;
-            callee_func = cc->sym_funcs[callee_op->global_id];
+        if (callee_op->global_id < cc->frame.sym_count) {
+            sym_defined = cc->frame.sym_defined &&
+                          cc->frame.sym_defined[callee_op->global_id] != 0;
+            callee_func = cc->frame.sym_funcs[callee_op->global_id];
             if (callee_func &&
                 !lr_call_matches_func(cc->current_inst, callee_func)) {
                 callee_func = NULL;
@@ -1827,27 +1610,27 @@ static int x86_64_compile_begin(void **compile_ctx,
     cc->buf = buf;
     cc->buflen = buflen;
     cc->pos = 0;
-    cc->stack_size = 0;
-    cc->stack_slots = lr_arena_array(arena, int32_t, initial_slots);
-    cc->stack_slot_sizes = lr_arena_array(arena, uint32_t, initial_slots);
-    cc->num_stack_slots = initial_slots;
-    cc->static_alloca_offsets = NULL;
-    cc->num_static_alloca_offsets = 0;
-    cc->block_offsets = lr_arena_array_uninit(arena, size_t, 8);
-    cc->block_entry_offsets = lr_arena_array_uninit(arena, size_t, 8);
-    cc->num_block_offsets = 8;
-    for (uint32_t i = 0; i < 8; i++) cc->block_offsets[i] = SIZE_MAX;
-    for (uint32_t i = 0; i < 8; i++) cc->block_entry_offsets[i] = SIZE_MAX;
-    cc->fixups = lr_arena_array_uninit(arena, x86_fixup_t, 16);
-    cc->num_fixups = 0;
-    cc->fixup_cap = 16;
-    cc->arena = arena;
-    cc->obj_ctx = mod ? mod->obj_ctx : NULL;
+    cc->frame.stack_size = 0;
+    cc->frame.stack_slots = lr_arena_array(arena, int32_t, initial_slots);
+    cc->frame.stack_slot_sizes = lr_arena_array(arena, uint32_t, initial_slots);
+    cc->frame.num_stack_slots = initial_slots;
+    cc->frame.static_alloca_offsets = NULL;
+    cc->frame.num_static_alloca_offsets = 0;
+    cc->frame.block_offsets = lr_arena_array_uninit(arena, size_t, 8);
+    cc->frame.block_entry_offsets = lr_arena_array_uninit(arena, size_t, 8);
+    cc->frame.num_block_offsets = 8;
+    for (uint32_t i = 0; i < 8; i++) cc->frame.block_offsets[i] = SIZE_MAX;
+    for (uint32_t i = 0; i < 8; i++) cc->frame.block_entry_offsets[i] = SIZE_MAX;
+    cc->frame.fixups = lr_arena_array_uninit(arena, lr_target_fixup_t, 16);
+    cc->frame.num_fixups = 0;
+    cc->frame.fixup_cap = 16;
+    cc->frame.arena = arena;
+    cc->frame.obj_ctx = mod ? mod->obj_ctx : NULL;
     cc->mod = mod;
     cc->jit = func_meta ? func_meta->jit : NULL;
-    cc->sym_defined = NULL;
-    cc->sym_funcs = NULL;
-    cc->sym_count = 0;
+    cc->frame.sym_defined = NULL;
+    cc->frame.sym_funcs = NULL;
+    cc->frame.sym_count = 0;
     cc->rax_holds_vreg = UINT32_MAX;
     cc->rcx_holds_vreg = UINT32_MAX;
     cc->current_inst = NULL;
@@ -1860,7 +1643,7 @@ static int x86_64_compile_begin(void **compile_ctx,
     cc->vararg_named_stack_gp = 0;
     cc->func_uses_external_sysv_fp = function_uses_external_sysv_fp_abi(func_meta);
 
-    attach_obj_symbol_meta_cache(cc);
+    lr_target_attach_obj_symbol_meta_cache(&cc->frame);
 
     ctx->prologue_patch_pos = emit_prologue(cc);
 
@@ -1916,7 +1699,7 @@ static int x86_64_compile_begin(void **compile_ctx,
                     int32_t dst_off;
                     if (dst_align < 8) dst_align = 8;
                     if (dst_sz < 8) dst_sz = 8;
-                    dst_off = alloc_slot(cc, param_vregs[i], dst_sz, dst_align);
+                    dst_off = lr_target_alloc_slot(&cc->frame, param_vregs[i], dst_sz, dst_align);
                     emit_store_fp_mem_base(cc, X86_RBP, dst_off,
                                            param_fp_regs[fp_used], agg_lane_size);
                     if (agg_lane_count > 1 &&
@@ -1950,7 +1733,7 @@ static int x86_64_compile_begin(void **compile_ctx,
                         int32_t dst_off;
                         if (dst_align < 8) dst_align = 8;
                         if (dst_sz < 8) dst_sz = 8;
-                        dst_off = alloc_slot(cc, param_vregs[i], dst_sz, dst_align);
+                        dst_off = lr_target_alloc_slot(&cc->frame, param_vregs[i], dst_sz, dst_align);
                         emit_load_fp_mem_base(cc, X86_RBP, caller_off,
                                               FP_SCRATCH0, agg_lane_size);
                         emit_store_fp_mem_base(cc, X86_RBP, dst_off,
@@ -2032,13 +1815,13 @@ static int x86_64_compile_set_block(void *compile_ctx, uint32_t block_id) {
         if (flush_deferred_terminator(ctx) != 0)
             return -1;
     }
-    if (direct_ensure_block_offsets(ctx, block_id) != 0)
+    if (lr_target_ensure_block_offsets(&ctx->cc.frame, block_id) != 0)
         return -1;
     ctx->current_block_id = block_id;
     ctx->has_current_block = true;
-    if (ctx->cc.block_offsets[block_id] == SIZE_MAX) {
-        ctx->cc.block_offsets[block_id] = ctx->cc.pos;
-        ctx->cc.block_entry_offsets[block_id] = ctx->cc.pos;
+    if (ctx->cc.frame.block_offsets[block_id] == SIZE_MAX) {
+        ctx->cc.frame.block_offsets[block_id] = ctx->cc.pos;
+        ctx->cc.frame.block_entry_offsets[block_id] = ctx->cc.pos;
     }
     /* Entering a new block must invalidate cached register mappings before
        emitting non-PHI instructions, but keep offsets bound for empty blocks. */
@@ -2071,26 +1854,26 @@ static int x86_64_compile_emit(void *compile_ctx,
                 return -1;
         }
         if (ctx->block_offset_pending) {
-            ctx->cc.block_offsets[ctx->current_block_id] = ctx->cc.pos;
+            ctx->cc.frame.block_offsets[ctx->current_block_id] = ctx->cc.pos;
             invalidate_cached_gprs(&ctx->cc);
         }
         ctx->block_offset_pending = false;
     }
 
     cc = &ctx->cc;
-    direct_note_vregs(ctx, desc);
+    lr_target_note_vregs(&ctx->next_vreg, desc);
 
-    if (direct_ensure_fixup_cap(ctx) != 0)
+    if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0)
         return -1;
 
     uint32_t nops = desc->num_operands;
     if (nops > 16) {
-        ops = lr_arena_array_uninit(cc->arena, lr_operand_t, nops);
+        ops = lr_arena_array_uninit(cc->frame.arena, lr_operand_t, nops);
         if (!ops)
             return -1;
     }
     for (uint32_t i = 0; i < nops; i++)
-        ops[i] = operand_from_desc(&desc->operands[i]);
+        ops[i] = lr_operand_from_desc(&desc->operands[i]);
 
     memset(&inst_header, 0, sizeof(inst_header));
     inst_header.op = desc->op;
@@ -2166,7 +1949,7 @@ static int x86_64_compile_emit(void *compile_ctx,
             x86_fpagg_src_t src0, src1;
             uint8_t op1;
             if (dst_align < 8) dst_align = 8;
-            dst_off = alloc_slot(cc, desc->dest, total_sz, dst_align);
+            dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, total_sz, dst_align);
             x86_fpagg_init_src(cc, &ops[0], total_sz, X86_R10, &src0);
             x86_fpagg_init_src(cc, &ops[1], total_sz, X86_R11, &src1);
             switch (desc->op) {
@@ -2195,9 +1978,9 @@ static int x86_64_compile_emit(void *compile_ctx,
             int32_t dst_off;
             if (ty_sz < 10) ty_sz = 10;
             if (ty_al < 8) ty_al = 8;
-            lhs_off = alloc_slot(cc, ops[0].vreg, ty_sz, ty_al);
-            rhs_off = alloc_slot(cc, ops[1].vreg, ty_sz, ty_al);
-            dst_off = alloc_slot(cc, desc->dest, ty_sz, ty_al);
+            lhs_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, ty_sz, ty_al);
+            rhs_off = lr_target_alloc_slot(&cc->frame, ops[1].vreg, ty_sz, ty_al);
+            dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, ty_sz, ty_al);
             emit_x87_fld_tbyte(cc, X86_RBP, lhs_off);
             emit_x87_fld_tbyte(cc, X86_RBP, rhs_off);
             emit_x87_binop_pop(cc, desc->op);
@@ -2232,7 +2015,7 @@ static int x86_64_compile_emit(void *compile_ctx,
             x86_fpagg_src_t src;
             uint8_t prefix = (elem_sz == 8) ? 0xF2 : 0xF3;
             if (dst_align < 8) dst_align = 8;
-            dst_off = alloc_slot(cc, desc->dest, total_sz, dst_align);
+            dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, total_sz, dst_align);
             x86_fpagg_init_src(cc, &ops[0], total_sz, X86_R10, &src);
             for (uint64_t i = 0; i < elem_count; i++) {
                 int32_t off = (int32_t)(i * (uint64_t)elem_sz);
@@ -2394,16 +2177,16 @@ static int x86_64_compile_emit(void *compile_ctx,
             if (count < 1) count = 1;
             size_t total_sz = elem_sz * (size_t)count;
             int32_t off = lr_target_lookup_static_alloca_offset(
-                cc->static_alloca_offsets, cc->num_static_alloca_offsets,
+                cc->frame.static_alloca_offsets, cc->frame.num_static_alloca_offsets,
                 desc->dest);
             if (off == 0) {
-                cc->stack_size = (uint32_t)align_up(cc->stack_size,
+                cc->frame.stack_size = (uint32_t)lr_target_align_up(cc->frame.stack_size,
                                                      elem_align);
-                cc->stack_size += (uint32_t)total_sz;
-                off = -(int32_t)cc->stack_size;
+                cc->frame.stack_size += (uint32_t)total_sz;
+                off = -(int32_t)cc->frame.stack_size;
                 lr_target_set_static_alloca_offset(
-                    cc->arena, &cc->static_alloca_offsets,
-                    &cc->num_static_alloca_offsets, desc->dest, off);
+                    cc->frame.arena, &cc->frame.static_alloca_offsets,
+                    &cc->frame.num_static_alloca_offsets, desc->dest, off);
             }
             encode_mem(cc->buf, &cc->pos, cc->buflen, 0x8D,
                        X86_RAX, X86_RBP, off, 8);
@@ -2436,7 +2219,7 @@ static int x86_64_compile_emit(void *compile_ctx,
         if (load_sz == 0) load_sz = 8;
         if (load_sz > 8) {
             size_t load_align = lr_type_align(desc->type);
-            int32_t dst_off = alloc_slot(cc, desc->dest, load_sz,
+            int32_t dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, load_sz,
                                          load_align);
             emit_mem_copy_base_to_base(cc, X86_RBP, dst_off,
                                        X86_RAX, 0, load_sz);
@@ -2485,8 +2268,8 @@ static int x86_64_compile_emit(void *compile_ctx,
             if (ops[0].kind == LR_VAL_VREG) {
                 uint32_t vreg = ops[0].vreg;
                 int32_t alloca_off = lr_target_lookup_static_alloca_offset(
-                    cc->static_alloca_offsets,
-                    cc->num_static_alloca_offsets, vreg);
+                    cc->frame.static_alloca_offsets,
+                    cc->frame.num_static_alloca_offsets, vreg);
                 if (alloca_off != 0) {
                     /* Source is a static alloca — data lives at the
                        alloca offset, not in the vreg pointer slot. */
@@ -2496,9 +2279,9 @@ static int x86_64_compile_emit(void *compile_ctx,
                     break;
                 }
                 size_t src_sz = 0;
-                int32_t src_off = alloc_slot(cc, vreg, 8, 8);
-                if (vreg < cc->num_stack_slots)
-                    src_sz = cc->stack_slot_sizes[vreg];
+                int32_t src_off = lr_target_alloc_slot(&cc->frame, vreg, 8, 8);
+                if (vreg < cc->frame.num_stack_slots)
+                    src_sz = cc->frame.stack_slot_sizes[vreg];
                 if (src_sz >= store_sz) {
                     emit_mem_copy_base_to_base(cc, X86_RCX, 0,
                                                X86_RBP, src_off,
@@ -2637,7 +2420,7 @@ static int x86_64_compile_emit(void *compile_ctx,
                        X86_RAX, X86_RBP, tmp_off, 8);
             if (dst_sz < 10) dst_sz = 10;
             if (dst_al < 8) dst_al = 8;
-            dst_off = alloc_slot(cc, desc->dest, dst_sz, dst_al);
+            dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, dst_sz, dst_al);
             emit_x87_fild_qword(cc, X86_RBP, tmp_off);
             emit_x87_fstp_tbyte(cc, X86_RBP, dst_off);
             break;
@@ -2675,7 +2458,7 @@ static int x86_64_compile_emit(void *compile_ctx,
                        X86_RAX, X86_RBP, tmp_off, 8);
             if (dst_sz < 10) dst_sz = 10;
             if (dst_al < 8) dst_al = 8;
-            dst_off = alloc_slot(cc, desc->dest, dst_sz, dst_al);
+            dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, dst_sz, dst_al);
             emit_x87_fild_qword(cc, X86_RBP, tmp_off);
             emit_x87_fstp_tbyte(cc, X86_RBP, dst_off);
             break;
@@ -2718,10 +2501,10 @@ static int x86_64_compile_emit(void *compile_ctx,
             int32_t src_off;
             int32_t dst_off;
             size_t src_sz = ops[0].type ? lr_type_size(ops[0].type) : 8;
-            src_off = alloc_slot(cc, ops[0].vreg, src_sz, src_sz);
+            src_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, src_sz, src_sz);
             if (dst_sz < 10) dst_sz = 10;
             if (dst_al < 8) dst_al = 8;
-            dst_off = alloc_slot(cc, desc->dest, dst_sz, dst_al);
+            dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, dst_sz, dst_al);
             if (ops[0].type && ops[0].type->kind == LR_TYPE_FLOAT)
                 emit_x87_fld_dword(cc, X86_RBP, src_off);
             else
@@ -2748,8 +2531,8 @@ static int x86_64_compile_emit(void *compile_ctx,
             if (src_al < 8) src_al = 8;
             if (dst_sz < 4) dst_sz = 4;
             if (dst_al < 4) dst_al = 4;
-            src_off = alloc_slot(cc, ops[0].vreg, src_sz, src_al);
-            dst_off = alloc_slot(cc, desc->dest, dst_sz, dst_al);
+            src_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, src_sz, src_al);
+            dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, dst_sz, dst_al);
             emit_x87_fld_tbyte(cc, X86_RBP, src_off);
             if (desc->type && desc->type->kind == LR_TYPE_FLOAT)
                 emit_x87_fstp_dword(cc, X86_RBP, dst_off);
@@ -2782,28 +2565,28 @@ static int x86_64_compile_emit(void *compile_ctx,
             field_sz = 8;
 
         if (have_path && nops > 0 && ops[0].kind == LR_VAL_VREG) {
-            bool src_indirect = vreg_uses_indirect_aggregate_storage(
-                cc, ops[0].vreg, agg_sz);
+            bool src_indirect = lr_target_vreg_uses_indirect_aggregate_storage(
+                &cc->frame, ops[0].vreg, agg_sz);
             if (field_sz > 8) {
                 size_t dst_align = desc->type ? lr_type_align(desc->type) : 8;
                 if (dst_align < 8) dst_align = 8;
-                int32_t dst_off = alloc_slot(cc, desc->dest, field_sz,
+                int32_t dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, field_sz,
                                              dst_align);
                 if (src_indirect) {
-                    int32_t src_off = alloc_slot(cc, ops[0].vreg, 8, 8);
+                    int32_t src_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, 8, 8);
                     emit_mem_load_sized(cc, X86_R10, X86_RBP, src_off, 8);
                     emit_mem_copy_base_to_base(cc, X86_RBP, dst_off,
                                                X86_R10, (int32_t)field_off,
                                                field_sz);
                 } else {
-                    int32_t src_off = alloc_slot(cc, ops[0].vreg, 8, 8) +
+                    int32_t src_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, 8, 8) +
                                       (int32_t)field_off;
                     emit_mem_copy_base_to_base(cc, X86_RBP, dst_off,
                                                X86_RBP, src_off, field_sz);
                 }
             } else {
                 if (src_indirect) {
-                    int32_t src_off = alloc_slot(cc, ops[0].vreg, 8, 8);
+                    int32_t src_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, 8, 8);
                     emit_mem_load_sized(cc, X86_R10, X86_RBP, src_off, 8);
                     emit_mem_load_sized(cc, X86_RAX, X86_R10,
                                         (int32_t)field_off,
@@ -2822,7 +2605,7 @@ static int x86_64_compile_emit(void *compile_ctx,
             if (field_sz > 8) {
                 size_t dst_align = desc->type ? lr_type_align(desc->type) : 8;
                 if (dst_align < 8) dst_align = 8;
-                int32_t dst_off = alloc_slot(cc, desc->dest, field_sz,
+                int32_t dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, field_sz,
                                              dst_align);
                 emit_mem_zero_base(cc, X86_RBP, dst_off, field_sz);
             } else {
@@ -2843,7 +2626,7 @@ static int x86_64_compile_emit(void *compile_ctx,
         int32_t dst_off;
         if (agg_sz < 8) agg_sz = 8;
         if (agg_align < 8) agg_align = 8;
-        dst_off = alloc_slot(cc, desc->dest, agg_sz, agg_align);
+        dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, agg_sz, agg_align);
 
         if (nops > 0) {
             if (ops[0].kind == LR_VAL_VREG) {
@@ -3085,7 +2868,7 @@ static int x86_64_compile_emit(void *compile_ctx,
                 int32_t doff;
                 if (dst_align < 8) dst_align = 8;
                 if (dst_sz < 8) dst_sz = 8;
-                doff = alloc_slot(cc, desc->dest, dst_sz, dst_align);
+                doff = lr_target_alloc_slot(&cc->frame, desc->dest, dst_sz, dst_align);
                 encode_mem(cc->buf, &cc->pos, cc->buflen, 0x8D,
                            X86_RDI, X86_RBP, doff, 8);
             }
@@ -3129,7 +2912,7 @@ static int x86_64_compile_emit(void *compile_ctx,
                 int32_t doff;
                 if (dst_align < 8) dst_align = 8;
                 if (dst_sz < 8) dst_sz = 8;
-                doff = alloc_slot(cc, desc->dest, dst_sz, dst_align);
+                doff = lr_target_alloc_slot(&cc->frame, desc->dest, dst_sz, dst_align);
                 emit_store_fp_mem_base(cc, X86_RBP, doff, X86_XMM0,
                                        ret_lane_size);
                 if (ret_lane_count > 1 &&
@@ -3152,7 +2935,7 @@ static int x86_64_compile_emit(void *compile_ctx,
         size_t phi_al = desc->type ? lr_type_align(desc->type) : 8;
         if (phi_sz < 8) phi_sz = 8;
         if (phi_al < 8) phi_al = 8;
-        (void)alloc_slot(cc, desc->dest, phi_sz, phi_al);
+        (void)lr_target_alloc_slot(&cc->frame, desc->dest, phi_sz, phi_al);
         break;
     }
     case LR_OP_UNREACHABLE:
@@ -3177,7 +2960,7 @@ static int x86_64_compile_end(void *compile_ctx, size_t *out_len) {
         return -1;
 
     if (ctx->block_offset_pending) {
-        ctx->cc.block_offsets[ctx->current_block_id] = ctx->cc.pos;
+        ctx->cc.frame.block_offsets[ctx->current_block_id] = ctx->cc.pos;
     }
     ctx->block_offset_pending = false;
     if (flush_deferred_terminator(ctx) != 0)
@@ -3186,10 +2969,10 @@ static int x86_64_compile_end(void *compile_ctx, size_t *out_len) {
     cc = &ctx->cc;
 
     {
-        uint32_t orig_num_fixups = cc->num_fixups;
+        uint32_t orig_num_fixups = cc->frame.num_fixups;
         for (uint32_t fi = 0; fi < orig_num_fixups; fi++) {
-            uint32_t source = cc->fixups[fi].source;
-            uint32_t target = cc->fixups[fi].target;
+            uint32_t source = cc->frame.fixups[fi].source;
+            uint32_t target = cc->frame.fixups[fi].target;
             bool has_late = false;
             if (source == UINT32_MAX)
                 continue;
@@ -3209,32 +2992,32 @@ static int x86_64_compile_end(void *compile_ctx, size_t *out_len) {
             invalidate_cached_gprs(cc);
             direct_emit_phi_copies_for_edge(ctx, source, target, true);
             invalidate_cached_gprs(cc);
-            if (direct_ensure_fixup_cap(ctx) != 0)
+            if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0)
                 return -1;
             emit_jmp(cc, target);
-            cc->fixups[fi].target = UINT32_MAX;
-            if (cc->fixups[fi].pos + 4 <= cc->buflen) {
+            cc->frame.fixups[fi].target = UINT32_MAX;
+            if (cc->frame.fixups[fi].pos + 4 <= cc->buflen) {
                 int32_t rel = (int32_t)((int64_t)stub_pos -
-                                        (int64_t)(cc->fixups[fi].pos + 4));
-                cc->buf[cc->fixups[fi].pos + 0] = (uint8_t)(rel);
-                cc->buf[cc->fixups[fi].pos + 1] = (uint8_t)(rel >> 8);
-                cc->buf[cc->fixups[fi].pos + 2] = (uint8_t)(rel >> 16);
-                cc->buf[cc->fixups[fi].pos + 3] = (uint8_t)(rel >> 24);
+                                        (int64_t)(cc->frame.fixups[fi].pos + 4));
+                cc->buf[cc->frame.fixups[fi].pos + 0] = (uint8_t)(rel);
+                cc->buf[cc->frame.fixups[fi].pos + 1] = (uint8_t)(rel >> 8);
+                cc->buf[cc->frame.fixups[fi].pos + 2] = (uint8_t)(rel >> 16);
+                cc->buf[cc->frame.fixups[fi].pos + 3] = (uint8_t)(rel >> 24);
             }
         }
     }
 
-    for (uint32_t i = 0; i < cc->num_fixups; i++) {
-        size_t fix_pos = cc->fixups[i].pos;
+    for (uint32_t i = 0; i < cc->frame.num_fixups; i++) {
+        size_t fix_pos = cc->frame.fixups[i].pos;
         size_t target_off = SIZE_MAX;
-        uint32_t target = cc->fixups[i].target;
+        uint32_t target = cc->frame.fixups[i].target;
         if (target == UINT32_MAX)
             continue;
-        if (cc->fixups[i].target_pos_hint != SIZE_MAX)
-            target_off = cc->fixups[i].target_pos_hint;
-        else if (target < cc->num_block_offsets &&
-                 cc->block_entry_offsets[target] != SIZE_MAX)
-            target_off = cc->block_entry_offsets[target];
+        if (cc->frame.fixups[i].target_pos_hint != SIZE_MAX)
+            target_off = cc->frame.fixups[i].target_pos_hint;
+        else if (target < cc->frame.num_block_offsets &&
+                 cc->frame.block_entry_offsets[target] != SIZE_MAX)
+            target_off = cc->frame.block_entry_offsets[target];
         if (target_off == SIZE_MAX)
             return -1;
         if (fix_pos + 4 <= cc->buflen) {
@@ -3248,8 +3031,8 @@ static int x86_64_compile_end(void *compile_ctx, size_t *out_len) {
     }
 
     {
-        uint32_t frame_stack_size = (cc->stack_size + 15u) & ~15u;
-        patch_u32(cc->buf, cc->buflen, ctx->prologue_patch_pos,
+        uint32_t frame_stack_size = (cc->frame.stack_size + 15u) & ~15u;
+        lr_target_patch_u32(cc->buf, cc->buflen, ctx->prologue_patch_pos,
                   frame_stack_size);
     }
 
@@ -3267,24 +3050,17 @@ static int x86_64_compile_add_phi_copy(void *compile_ctx,
     x86_direct_ctx_t *ctx = (x86_direct_ctx_t *)compile_ctx;
     if (!ctx || !src_op)
         return -1;
-    if (direct_ensure_phi_copy_cap(ctx) != 0)
-        return -1;
 
     {
         size_t sz = src_op->type ? lr_type_size(src_op->type) : 8;
         size_t al = src_op->type ? lr_type_align(src_op->type) : 8;
-        if (sz < 8) sz = 8;
-        if (al < 8) al = 8;
-        (void)alloc_slot(&ctx->cc, dest_vreg, sz, al);
+        (void)lr_target_alloc_slot(&ctx->cc.frame, dest_vreg, sz, al);
     }
 
-    x86_stream_phi_copy_t *entry = &ctx->phi_copies[ctx->phi_copy_count++];
-    entry->pred_block_id = pred_block_id;
-    entry->succ_block_id = succ_block_id;
-    entry->dest_vreg = dest_vreg;
-    entry->src_op = operand_from_desc(src_op);
-    entry->emitted = false;
-    return 0;
+    return lr_target_push_phi_copy(ctx->cc.frame.arena, &ctx->phi_copies,
+                                   &ctx->phi_copy_count, &ctx->phi_copy_cap,
+                                   pred_block_id, succ_block_id, dest_vreg,
+                                   src_op);
 }
 
 static const lr_target_t x86_64_target = {

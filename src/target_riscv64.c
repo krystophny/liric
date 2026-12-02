@@ -2,6 +2,7 @@
 
 #include "ir.h"
 #include "objfile.h"
+#include "target_common.h"
 
 #include <limits.h>
 #include <stdbool.h>
@@ -276,49 +277,6 @@ typedef struct rv_direct_ctx {
     uint32_t next_vreg;
 } rv_direct_ctx_t;
 
-static lr_operand_t rv_operand_from_desc(const lr_operand_desc_t *desc) {
-    lr_operand_t out;
-    memset(&out, 0, sizeof(out));
-    if (!desc) {
-        out.kind = LR_VAL_UNDEF;
-        return out;
-    }
-    out.kind = (lr_operand_kind_t)desc->kind;
-    out.type = desc->type;
-    out.global_offset = desc->global_offset;
-    switch (desc->kind) {
-    case LR_OP_KIND_VREG:
-        out.vreg = desc->vreg;
-        break;
-    case LR_OP_KIND_IMM_I64:
-        out.imm_i64 = desc->imm_i64;
-        break;
-    case LR_OP_KIND_IMM_F64:
-        out.imm_f64 = desc->imm_f64;
-        break;
-    case LR_OP_KIND_BLOCK:
-        out.block_id = desc->block_id;
-        break;
-    case LR_OP_KIND_GLOBAL:
-        out.global_id = desc->global_id;
-        break;
-    default:
-        break;
-    }
-    return out;
-}
-
-static void rv_direct_note_vregs(rv_direct_ctx_t *ctx,
-                                 const lr_compile_inst_desc_t *desc) {
-    if (desc->dest != 0 && desc->dest >= ctx->next_vreg)
-        ctx->next_vreg = desc->dest + 1u;
-    for (uint32_t i = 0; i < desc->num_operands; i++) {
-        if (desc->operands[i].kind == LR_OP_KIND_VREG &&
-            desc->operands[i].vreg >= ctx->next_vreg)
-            ctx->next_vreg = desc->operands[i].vreg + 1u;
-    }
-}
-
 static int rv_direct_ensure_vmap(rv_direct_ctx_t *ctx, uint32_t vreg) {
     if (vreg < ctx->vmap_n)
         return 0;
@@ -425,11 +383,11 @@ static int rv_compile_emit(void *compile_ctx,
     if (desc->num_operands > 0 && !desc->operands)
         return -1;
 
-    rv_direct_note_vregs(ctx, desc);
+    lr_target_note_vregs(&ctx->next_vreg, desc);
 
     uint32_t nops = desc->num_operands;
     for (uint32_t i = 0; i < nops && i < 16; i++)
-        ops[i] = rv_operand_from_desc(&desc->operands[i]);
+        ops[i] = lr_operand_from_desc(&desc->operands[i]);
 
     rv_emit_ctx_t *ec = &ctx->ec;
     const rv_features_t *feat = ctx->feat;

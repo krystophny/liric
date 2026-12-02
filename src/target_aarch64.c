@@ -27,36 +27,11 @@
 #define FP_SCRATCH1  A64_D1
 
 typedef struct {
-    size_t insn_pos;
-    size_t target_pos_hint;
-    uint32_t target;
-    uint32_t source;
-    uint8_t kind;
-    uint8_t cond;
-} a64_fixup_t;
-
-typedef struct {
     uint8_t *buf;
     size_t buflen;
     size_t pos;
-    uint32_t stack_size;
-    int32_t *stack_slots;
-    uint32_t *stack_slot_sizes;
-    uint32_t num_stack_slots;
-    int32_t *static_alloca_offsets;
-    uint32_t num_static_alloca_offsets;
-    size_t *block_offsets;
-    size_t *block_entry_offsets;
-    uint32_t num_block_offsets;
-    a64_fixup_t *fixups;
-    uint32_t num_fixups;
-    uint32_t fixup_cap;
-    lr_arena_t *arena;
-    lr_objfile_ctx_t *obj_ctx;
+    lr_target_frame_t frame;
     lr_module_t *mod;
-    uint8_t *sym_defined;
-    lr_func_t **sym_funcs;
-    uint32_t sym_count;
     uint32_t x9_holds_vreg;
     uint32_t x10_holds_vreg;
     lr_inst_t *current_inst;
@@ -65,12 +40,6 @@ typedef struct {
     int32_t vararg_stack_start_off;
     const char *func_name;
 } a64_compile_ctx_t;
-
-static size_t align_up_size(size_t value, size_t align) {
-    if (align <= 1)
-        return value;
-    return ((value + align - 1) / align) * align;
-}
 
 static void invalidate_cached_reg_a64(a64_compile_ctx_t *ctx, uint8_t reg) {
     if (!ctx) return;
@@ -97,56 +66,7 @@ static void set_cached_reg_vreg_a64(a64_compile_ctx_t *ctx, uint8_t reg, uint32_
     if (reg == A64_X10) ctx->x10_holds_vreg = vreg;
 }
 
-static int32_t alloc_slot(a64_compile_ctx_t *ctx, uint32_t vreg, size_t size) {
-    if (vreg > 100000) return -8;
-    while (vreg >= ctx->num_stack_slots) {
-        uint32_t old = ctx->num_stack_slots;
-        uint32_t new_cap = old == 0 ? 64 : old * 2;
-        int32_t *ns = lr_arena_array_uninit(ctx->arena, int32_t, new_cap);
-        uint32_t *ss = lr_arena_array_uninit(ctx->arena, uint32_t, new_cap);
-        if (old > 0) memcpy(ns, ctx->stack_slots, old * sizeof(int32_t));
-        if (old > 0) memcpy(ss, ctx->stack_slot_sizes, old * sizeof(uint32_t));
-        for (uint32_t i = old; i < new_cap; i++) ns[i] = 0;
-        for (uint32_t i = old; i < new_cap; i++) ss[i] = 0;
-        ctx->stack_slots = ns;
-        ctx->stack_slot_sizes = ss;
-        ctx->num_stack_slots = new_cap;
-    }
-
-    if (ctx->stack_slots[vreg] != 0) {
-        if ((uint32_t)size <= ctx->stack_slot_sizes[vreg])
-            return ctx->stack_slots[vreg];
-        /* Existing slot too small; allocate a larger one and rebind vreg. */
-    }
-
-    if (size < 8) size = 8;
-    ctx->stack_size = (uint32_t)align_up_size(ctx->stack_size, 8);
-    ctx->stack_size += (uint32_t)size;
-    int32_t offset = -(int32_t)ctx->stack_size;
-    ctx->stack_slots[vreg] = offset;
-    ctx->stack_slot_sizes[vreg] = (uint32_t)size;
-    return offset;
-}
-
 /* ---- Encoding helpers (pure byte-writing, unchanged) ---- */
-
-static void emit_u32(uint8_t *buf, size_t *pos, size_t len, uint32_t insn) {
-    if (*pos + 4 <= len) {
-        buf[*pos + 0] = (uint8_t)(insn >> 0);
-        buf[*pos + 1] = (uint8_t)(insn >> 8);
-        buf[*pos + 2] = (uint8_t)(insn >> 16);
-        buf[*pos + 3] = (uint8_t)(insn >> 24);
-    }
-    *pos += 4;
-}
-
-static void patch_u32(uint8_t *buf, size_t len, size_t pos, uint32_t insn) {
-    if (pos + 4 > len) return;
-    buf[pos + 0] = (uint8_t)(insn >> 0);
-    buf[pos + 1] = (uint8_t)(insn >> 8);
-    buf[pos + 2] = (uint8_t)(insn >> 16);
-    buf[pos + 3] = (uint8_t)(insn >> 24);
-}
 
 static uint32_t enc_add_imm(bool is64, uint8_t rd, uint8_t rn, uint32_t imm12) {
     return (is64 ? 0x91000000u : 0x11000000u) | ((imm12 & 0xFFFu) << 10)
@@ -264,11 +184,11 @@ static void emit_move_imm(uint8_t *buf, size_t *pos, size_t len, uint8_t rd,
     uint64_t v = (uint64_t)imm;
     if (!is64) v &= 0xFFFFFFFFu;
 
-    emit_u32(buf, pos, len, enc_movz(is64, rd, (uint16_t)(v & 0xFFFFu), 0));
+    lr_target_emit_u32(buf, pos, len, enc_movz(is64, rd, (uint16_t)(v & 0xFFFFu), 0));
     for (uint8_t s = 1; s < (is64 ? 4 : 2); s++) {
         uint16_t part = (uint16_t)((v >> (16u * s)) & 0xFFFFu);
         if (part != 0)
-            emit_u32(buf, pos, len, enc_movk(is64, rd, part, s));
+            lr_target_emit_u32(buf, pos, len, enc_movk(is64, rd, part, s));
     }
 }
 
@@ -284,7 +204,7 @@ static void emit_sp_adjust(uint8_t *buf, size_t *pos, size_t len, uint32_t amoun
         uint32_t chunk = amount > 4095u ? 4095u : amount;
         uint32_t insn = subtract ? enc_sub_imm(true, A64_SP, A64_SP, chunk)
                                  : enc_add_imm(true, A64_SP, A64_SP, chunk);
-        emit_u32(buf, pos, len, insn);
+        lr_target_emit_u32(buf, pos, len, insn);
         amount -= chunk;
     }
 }
@@ -292,41 +212,41 @@ static void emit_sp_adjust(uint8_t *buf, size_t *pos, size_t len, uint32_t amoun
 static void emit_addr(uint8_t *buf, size_t *pos, size_t len, uint8_t rd,
                       uint8_t base, int32_t disp) {
     if (disp >= 0 && disp <= 4095) {
-        emit_u32(buf, pos, len, enc_add_imm(true, rd, base, (uint32_t)disp));
+        lr_target_emit_u32(buf, pos, len, enc_add_imm(true, rd, base, (uint32_t)disp));
         return;
     }
     if (disp < 0 && disp >= -4095) {
-        emit_u32(buf, pos, len, enc_sub_imm(true, rd, base, (uint32_t)(-disp)));
+        lr_target_emit_u32(buf, pos, len, enc_sub_imm(true, rd, base, (uint32_t)(-disp)));
         return;
     }
 
     emit_move_imm(buf, pos, len, A64_X15, disp, true);
-    emit_u32(buf, pos, len, enc_add_reg(true, rd, base, A64_X15));
+    lr_target_emit_u32(buf, pos, len, enc_add_reg(true, rd, base, A64_X15));
 }
 
 static void emit_load(uint8_t *buf, size_t *pos, size_t len, uint8_t rt,
                       uint8_t rn, int32_t disp, uint8_t size) {
     if (disp >= -256 && disp <= 255) {
-        emit_u32(buf, pos, len, enc_ldur(size, rt, rn, disp));
+        lr_target_emit_u32(buf, pos, len, enc_ldur(size, rt, rn, disp));
         return;
     }
     emit_addr(buf, pos, len, A64_X15, rn, disp);
-    emit_u32(buf, pos, len, enc_ldur(size, rt, A64_X15, 0));
+    lr_target_emit_u32(buf, pos, len, enc_ldur(size, rt, A64_X15, 0));
 }
 
 static void emit_store(uint8_t *buf, size_t *pos, size_t len, uint8_t rt,
                        uint8_t rn, int32_t disp, uint8_t size) {
     if (disp >= -256 && disp <= 255) {
-        emit_u32(buf, pos, len, enc_stur(size, rt, rn, disp));
+        lr_target_emit_u32(buf, pos, len, enc_stur(size, rt, rn, disp));
         return;
     }
     emit_addr(buf, pos, len, A64_X15, rn, disp);
-    emit_u32(buf, pos, len, enc_stur(size, rt, A64_X15, 0));
+    lr_target_emit_u32(buf, pos, len, enc_stur(size, rt, A64_X15, 0));
 }
 
 static void emit_mov_reg(uint8_t *buf, size_t *pos, size_t len, uint8_t rd,
                          uint8_t rm, bool is64) {
-    emit_u32(buf, pos, len, enc_logic_reg(0xAA000000u, is64, rd, A64_SP, rm));
+    lr_target_emit_u32(buf, pos, len, enc_logic_reg(0xAA000000u, is64, rd, A64_SP, rm));
 }
 
 static uint32_t enc_fp_ldur(uint8_t fsize, uint8_t ft, uint8_t rn, int32_t imm9) {
@@ -342,21 +262,21 @@ static uint32_t enc_fp_stur(uint8_t fsize, uint8_t ft, uint8_t rn, int32_t imm9)
 static void emit_fp_load(uint8_t *buf, size_t *pos, size_t len, uint8_t ft,
                          uint8_t rn, int32_t disp, uint8_t fsize) {
     if (disp >= -256 && disp <= 255) {
-        emit_u32(buf, pos, len, enc_fp_ldur(fsize, ft, rn, disp));
+        lr_target_emit_u32(buf, pos, len, enc_fp_ldur(fsize, ft, rn, disp));
         return;
     }
     emit_addr(buf, pos, len, A64_X15, rn, disp);
-    emit_u32(buf, pos, len, enc_fp_ldur(fsize, ft, A64_X15, 0));
+    lr_target_emit_u32(buf, pos, len, enc_fp_ldur(fsize, ft, A64_X15, 0));
 }
 
 static void emit_fp_store(uint8_t *buf, size_t *pos, size_t len, uint8_t ft,
                           uint8_t rn, int32_t disp, uint8_t fsize) {
     if (disp >= -256 && disp <= 255) {
-        emit_u32(buf, pos, len, enc_fp_stur(fsize, ft, rn, disp));
+        lr_target_emit_u32(buf, pos, len, enc_fp_stur(fsize, ft, rn, disp));
         return;
     }
     emit_addr(buf, pos, len, A64_X15, rn, disp);
-    emit_u32(buf, pos, len, enc_fp_stur(fsize, ft, A64_X15, 0));
+    lr_target_emit_u32(buf, pos, len, enc_fp_stur(fsize, ft, A64_X15, 0));
 }
 
 static uint32_t enc_fadd(uint8_t fsize, uint8_t rd, uint8_t rn, uint8_t rm) {
@@ -461,23 +381,15 @@ static uint8_t lr_fp_cc_to_a64(uint8_t cc) {
 /* ---- Direct-emission ISel helpers ---- */
 
 static void emit_load_slot(a64_compile_ctx_t *ctx, uint32_t vreg, uint8_t reg) {
-    int32_t off = alloc_slot(ctx, vreg, 8);
+    int32_t off = lr_target_alloc_slot(&ctx->frame, vreg, 8, 8);
     emit_load(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP, off, 8);
     set_cached_reg_vreg_a64(ctx, reg, vreg);
 }
 
 static void emit_store_slot(a64_compile_ctx_t *ctx, uint32_t vreg, uint8_t reg) {
-    int32_t off = alloc_slot(ctx, vreg, 8);
+    int32_t off = lr_target_alloc_slot(&ctx->frame, vreg, 8, 8);
     emit_store(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP, off, 8);
     set_cached_reg_vreg_a64(ctx, reg, vreg);
-}
-
-static void attach_obj_symbol_meta_cache(a64_compile_ctx_t *ctx) {
-    if (!ctx || !ctx->obj_ctx)
-        return;
-    ctx->sym_defined = ctx->obj_ctx->module_sym_defined;
-    ctx->sym_funcs = ctx->obj_ctx->module_sym_funcs;
-    ctx->sym_count = ctx->obj_ctx->module_sym_count;
 }
 
 static bool direct_call_uses_external_fp_abi(
@@ -497,12 +409,12 @@ static bool direct_call_uses_external_fp_abi(
         bool sym_defined = false;
         const char *sym_name = lr_module_symbol_name(cc->mod,
                                                      callee_op->global_id);
-        if (callee_op->global_id < cc->sym_count) {
-            if (cc->sym_defined)
-                sym_defined = cc->sym_defined[callee_op->global_id] != 0;
+        if (callee_op->global_id < cc->frame.sym_count) {
+            if (cc->frame.sym_defined)
+                sym_defined = cc->frame.sym_defined[callee_op->global_id] != 0;
         }
-        if (callee_op->global_id < cc->sym_count && cc->sym_funcs)
-            callee_func = cc->sym_funcs[callee_op->global_id];
+        if (callee_op->global_id < cc->frame.sym_count && cc->frame.sym_funcs)
+            callee_func = cc->frame.sym_funcs[callee_op->global_id];
         if (callee_func &&
             !lr_call_matches_func(cc->current_inst, callee_func)) {
             callee_func = NULL;
@@ -534,7 +446,7 @@ static bool direct_call_uses_external_fp_abi(
                 return false;
             return !sym_defined;
         }
-        if (callee_op->global_id < cc->sym_count) {
+        if (callee_op->global_id < cc->frame.sym_count) {
             if (sym_name)
                 sym_defined = lr_target_module_defines_symbol(cc->mod, sym_name);
             return !sym_defined;
@@ -682,7 +594,7 @@ static void emit_load_operand(a64_compile_ctx_t *ctx,
         emit_move_imm_ctx(ctx, reg, op->imm_i64, true);
     } else if (op->kind == LR_VAL_VREG) {
         int32_t static_alloca_off = lr_target_lookup_static_alloca_offset(
-            ctx->static_alloca_offsets, ctx->num_static_alloca_offsets,
+            ctx->frame.static_alloca_offsets, ctx->frame.num_static_alloca_offsets,
             op->vreg);
         if (static_alloca_off != 0) {
             emit_addr(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP,
@@ -710,7 +622,7 @@ static void emit_load_operand(a64_compile_ctx_t *ctx,
         emit_move_imm_ctx(ctx, reg, imm_bits, true);
     } else if (op->kind == LR_VAL_NULL || op->kind == LR_VAL_UNDEF) {
         emit_move_imm_ctx(ctx, reg, 0, true);
-    } else if (op->kind == LR_VAL_GLOBAL && ctx->obj_ctx) {
+    } else if (op->kind == LR_VAL_GLOBAL && ctx->frame.obj_ctx) {
         const char *sym_name = lr_module_symbol_name(ctx->mod,
                                                       op->global_id);
         if (!sym_name) {
@@ -718,45 +630,44 @@ static void emit_load_operand(a64_compile_ctx_t *ctx,
             return;
         }
         bool defined = false;
-        if (op->global_id < ctx->sym_count)
-            defined = ctx->sym_defined[op->global_id] != 0;
+        if (op->global_id < ctx->frame.sym_count)
+            defined = ctx->frame.sym_defined[op->global_id] != 0;
         else
             defined = lr_target_module_defines_symbol(ctx->mod, sym_name);
-        uint32_t sym_idx = lr_obj_ensure_symbol(ctx->obj_ctx, sym_name,
+        uint32_t sym_idx = lr_obj_ensure_symbol(ctx->frame.obj_ctx, sym_name,
                                                  false, 0, 0);
         size_t adrp_off = ctx->pos;
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                  0x90000000u | (uint32_t)reg);
         if (defined) {
-            lr_obj_add_reloc(ctx->obj_ctx, (uint32_t)adrp_off, sym_idx,
+            lr_obj_add_reloc(ctx->frame.obj_ctx, (uint32_t)adrp_off, sym_idx,
                               LR_RELOC_ARM64_PAGE21);
             size_t add_off = ctx->pos;
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                      0x91000000u | ((uint32_t)reg << 5) | (uint32_t)reg);
-            lr_obj_add_reloc(ctx->obj_ctx, (uint32_t)add_off, sym_idx,
+            lr_obj_add_reloc(ctx->frame.obj_ctx, (uint32_t)add_off, sym_idx,
                               LR_RELOC_ARM64_PAGEOFF12);
         } else {
-            lr_obj_add_reloc(ctx->obj_ctx, (uint32_t)adrp_off, sym_idx,
+            lr_obj_add_reloc(ctx->frame.obj_ctx, (uint32_t)adrp_off, sym_idx,
                               LR_RELOC_ARM64_GOT_LOAD_PAGE21);
             size_t ldr_off = ctx->pos;
             /* LDR Xreg, [Xreg, #0] — load pointer from GOT entry */
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                      0xF9400000u | ((uint32_t)reg << 5) | (uint32_t)reg);
-            lr_obj_add_reloc(ctx->obj_ctx, (uint32_t)ldr_off, sym_idx,
+            lr_obj_add_reloc(ctx->frame.obj_ctx, (uint32_t)ldr_off, sym_idx,
                               LR_RELOC_ARM64_GOT_LOAD_PAGEOFF12);
         }
         if (op->global_offset != 0) {
             /* Constant-GEP globals carry byte addends in global_offset. */
             uint8_t add_reg = (reg == A64_X15) ? A64_X14 : A64_X15;
             emit_move_imm_ctx(ctx, add_reg, op->global_offset, true);
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                      enc_add_reg(true, reg, reg, add_reg));
         }
         invalidate_cached_reg_a64(ctx, reg);
     }
 }
 
-static size_t vreg_slot_size(const a64_compile_ctx_t *ctx, uint32_t vreg);
 
 /* A 16-byte aggregate of exactly two doubles (Fortran complex(8)).  liric
    represents it as a <2 x double> vector in some places and as a
@@ -814,15 +725,15 @@ static void emit_vreg_data_addr_a64(a64_compile_ctx_t *ctx,
         return;
     }
     static_off = lr_target_lookup_static_alloca_offset(
-        ctx->static_alloca_offsets, ctx->num_static_alloca_offsets, op->vreg);
+        ctx->frame.static_alloca_offsets, ctx->frame.num_static_alloca_offsets, op->vreg);
     if (static_off != 0) {
         emit_addr(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP, static_off);
         invalidate_cached_reg_a64(ctx, reg);
         return;
     }
     logical = op->type ? lr_type_size(op->type) : 8;
-    slot_off = alloc_slot(ctx, op->vreg, 8);
-    slot_sz = vreg_slot_size(ctx, op->vreg);
+    slot_off = lr_target_alloc_slot(&ctx->frame, op->vreg, 8, 8);
+    slot_sz = lr_target_vreg_slot_size(&ctx->frame, op->vreg);
     if (logical > 8 && slot_sz == 8) {
         /* indirect: the 8-byte slot holds a pointer to the data */
         emit_load(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP, slot_off, 8);
@@ -835,13 +746,13 @@ static void emit_vreg_data_addr_a64(a64_compile_ctx_t *ctx,
 
 static void emit_load_fp_slot(a64_compile_ctx_t *ctx,
                                uint32_t vreg, uint8_t fpreg, uint8_t fsize) {
-    int32_t off = alloc_slot(ctx, vreg, 8);
+    int32_t off = lr_target_alloc_slot(&ctx->frame, vreg, 8, 8);
     emit_fp_load(ctx->buf, &ctx->pos, ctx->buflen, fpreg, A64_FP, off, fsize);
 }
 
 static void emit_store_fp_slot(a64_compile_ctx_t *ctx,
                                 uint32_t vreg, uint8_t fpreg, uint8_t fsize) {
-    int32_t off = alloc_slot(ctx, vreg, 8);
+    int32_t off = lr_target_alloc_slot(&ctx->frame, vreg, 8, 8);
     emit_fp_store(ctx->buf, &ctx->pos, ctx->buflen, fpreg, A64_FP, off, fsize);
 }
 
@@ -852,7 +763,7 @@ static void emit_load_fp_operand(a64_compile_ctx_t *ctx,
         emit_load_fp_slot(ctx, op->vreg, fpreg, fsize);
     } else {
         emit_load_operand(ctx, op, A64_X9);
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                  enc_fmov_from_gpr(fsize, fpreg, A64_X9));
     }
 }
@@ -862,45 +773,45 @@ static void emit_setcc_a64(a64_compile_ctx_t *ctx, uint8_t cc, uint8_t dst) {
         if (cc == LR_CC_FP_ONE) {
             emit_move_imm_ctx(ctx, dst, 0, false);
             emit_move_imm_ctx(ctx, A64_X15, 1, false);
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                      enc_csel(false, dst, A64_X15, dst, 4));  /* MI */
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                      enc_csel(false, dst, A64_X15, dst, 12)); /* GT */
         } else if (cc == LR_CC_FP_UEQ) {
             emit_move_imm_ctx(ctx, dst, 0, false);
             emit_move_imm_ctx(ctx, A64_X15, 1, false);
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                      enc_csel(false, dst, A64_X15, dst, 0));  /* EQ */
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                      enc_csel(false, dst, A64_X15, dst, 6));  /* VS */
         } else {
             uint8_t cond = lr_fp_cc_to_a64(cc);
             emit_move_imm_ctx(ctx, dst, 1, false);
-            emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+            lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                      enc_csel(false, dst, dst, A64_SP, cond));
         }
     } else {
         uint8_t cond = lr_cc_to_a64(cc);
         emit_move_imm_ctx(ctx, dst, 1, false);
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen,
                  enc_csel(false, dst, dst, A64_SP, cond));
     }
     invalidate_cached_reg_a64(ctx, dst);
 }
 
 static void emit_epilogue_a64(a64_compile_ctx_t *ctx) {
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_add_imm(true, A64_SP, A64_FP, 0));
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0xA8C17BFDu); /* ldp x29, x30, [sp], #16 */
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0xD65F03C0u); /* ret */
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_add_imm(true, A64_SP, A64_FP, 0));
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0xA8C17BFDu); /* ldp x29, x30, [sp], #16 */
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0xD65F03C0u); /* ret */
 }
 
 static void emit_jmp_a64(a64_compile_ctx_t *ctx, uint32_t target_block) {
-    if (ctx->num_fixups < ctx->fixup_cap) {
+    if (ctx->frame.num_fixups < ctx->frame.fixup_cap) {
         size_t hint = SIZE_MAX;
-        ctx->fixups[ctx->num_fixups].insn_pos = ctx->pos;
-        if (target_block < ctx->num_block_offsets) {
-            size_t entry = ctx->block_entry_offsets[target_block];
-            size_t off = ctx->block_offsets[target_block];
+        ctx->frame.fixups[ctx->frame.num_fixups].pos = ctx->pos;
+        if (target_block < ctx->frame.num_block_offsets) {
+            size_t entry = ctx->frame.block_entry_offsets[target_block];
+            size_t off = ctx->frame.block_offsets[target_block];
             if (entry != SIZE_MAX && off != SIZE_MAX)
                 hint = entry < off ? entry : off;
             else if (entry != SIZE_MAX)
@@ -908,13 +819,13 @@ static void emit_jmp_a64(a64_compile_ctx_t *ctx, uint32_t target_block) {
             else if (off != SIZE_MAX)
                 hint = off;
         }
-        ctx->fixups[ctx->num_fixups].target_pos_hint = hint;
-        ctx->fixups[ctx->num_fixups].target = target_block;
-        ctx->fixups[ctx->num_fixups].kind = 0;
-        ctx->fixups[ctx->num_fixups].cond = 0;
-        ctx->num_fixups++;
+        ctx->frame.fixups[ctx->frame.num_fixups].target_pos_hint = hint;
+        ctx->frame.fixups[ctx->frame.num_fixups].target = target_block;
+        ctx->frame.fixups[ctx->frame.num_fixups].kind = 0;
+        ctx->frame.fixups[ctx->frame.num_fixups].cond = 0;
+        ctx->frame.num_fixups++;
     }
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0x14000000u);
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0x14000000u);
 }
 
 static void emit_mem_copy_base_to_base(a64_compile_ctx_t *ctx,
@@ -980,29 +891,8 @@ static void emit_mem_zero_base(a64_compile_ctx_t *ctx, uint8_t dst_base,
 
 static void emit_load_vreg_mem_sized(a64_compile_ctx_t *ctx, uint32_t src_vreg,
                                      int32_t add_off, uint8_t reg, uint8_t size) {
-    int32_t src_off = alloc_slot(ctx, src_vreg, 8) + add_off;
+    int32_t src_off = lr_target_alloc_slot(&ctx->frame, src_vreg, 8, 8) + add_off;
     emit_load(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP, src_off, size);
-}
-
-static size_t vreg_slot_size(const a64_compile_ctx_t *ctx, uint32_t vreg) {
-    if (!ctx || vreg >= ctx->num_stack_slots || ctx->stack_slot_sizes[vreg] == 0)
-        return 8;
-    return (size_t)ctx->stack_slot_sizes[vreg];
-}
-
-static bool vreg_uses_indirect_aggregate_storage(a64_compile_ctx_t *ctx,
-                                                 uint32_t vreg,
-                                                 size_t logical_size) {
-    int32_t alloca_off;
-    size_t slot_sz;
-    if (!ctx || logical_size <= 8)
-        return false;
-    alloca_off = lr_target_lookup_static_alloca_offset(
-        ctx->static_alloca_offsets, ctx->num_static_alloca_offsets, vreg);
-    if (alloca_off != 0)
-        return false;
-    slot_sz = vreg_slot_size(ctx, vreg);
-    return slot_sz == 8;
 }
 
 static void emit_copy_vreg_value_bytes_to_base(a64_compile_ctx_t *ctx,
@@ -1017,15 +907,15 @@ static void emit_copy_vreg_value_bytes_to_base(a64_compile_ctx_t *ctx,
         return;
 
     alloca_off = lr_target_lookup_static_alloca_offset(
-        ctx->static_alloca_offsets, ctx->num_static_alloca_offsets, src_vreg);
+        ctx->frame.static_alloca_offsets, ctx->frame.num_static_alloca_offsets, src_vreg);
     if (alloca_off != 0) {
         emit_mem_copy_base_to_base(ctx, dst_base, dst_disp,
                                    A64_FP, alloca_off, value_sz);
         return;
     }
 
-    src_off = alloc_slot(ctx, src_vreg, 8);
-    src_sz = vreg_slot_size(ctx, src_vreg);
+    src_off = lr_target_alloc_slot(&ctx->frame, src_vreg, 8, 8);
+    src_sz = lr_target_vreg_slot_size(&ctx->frame, src_vreg);
     if (src_sz >= value_sz) {
         emit_mem_copy_base_to_base(ctx, dst_base, dst_disp,
                                    A64_FP, src_off, value_sz);
@@ -1056,14 +946,14 @@ static void emit_phi_copy_value(a64_compile_ctx_t *cc,
     int32_t dst_off;
     if (!cc || !src_op)
         return;
-    dst_sz = vreg_slot_size(cc, dest_vreg);
+    dst_sz = lr_target_vreg_slot_size(&cc->frame, dest_vreg);
     if (dst_sz <= 8) {
         emit_load_operand(cc, src_op, A64_X9);
         emit_store_slot(cc, dest_vreg, A64_X9);
         return;
     }
 
-    dst_off = alloc_slot(cc, dest_vreg, dst_sz);
+    dst_off = lr_target_alloc_slot(&cc->frame, dest_vreg, dst_sz, 8);
     if (src_op->kind == LR_VAL_VREG) {
         emit_copy_vreg_value_bytes_to_base(cc, src_op->vreg, dst_sz,
                                            A64_FP, dst_off);
@@ -1086,41 +976,33 @@ static void emit_signext_index_reg(a64_compile_ctx_t *ctx, uint8_t reg,
         return;
     insn = 0x93400000u | ((uint32_t)((signext_bytes * 8u) - 1u) << 10)
          | ((uint32_t)reg << 5) | (uint32_t)reg;
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, insn);
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, insn);
 }
 
 
 static size_t emit_prologue_a64(a64_compile_ctx_t *ctx) {
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0xA9BF7BFDu); /* stp x29, x30, [sp, #-16]! */
-    emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0x910003FDu); /* mov x29, sp */
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0xA9BF7BFDu); /* stp x29, x30, [sp, #-16]! */
+    lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, 0x910003FDu); /* mov x29, sp */
     {
         size_t imm_pos = ctx->pos;
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_movz(true, A64_X15, 0, 0));
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_movk(true, A64_X15, 0, 1));
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_add_imm(true, A64_X14, A64_SP, 0));
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_sub_reg(true, A64_X14, A64_X14, A64_X15));
-        emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_add_imm(true, A64_SP, A64_X14, 0));
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_movz(true, A64_X15, 0, 0));
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_movk(true, A64_X15, 0, 1));
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_add_imm(true, A64_X14, A64_SP, 0));
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_sub_reg(true, A64_X14, A64_X14, A64_X15));
+        lr_target_emit_u32(ctx->buf, &ctx->pos, ctx->buflen, enc_add_imm(true, A64_SP, A64_X14, 0));
         return imm_pos;
     }
 }
 
 static void patch_prologue_stack_adjust(a64_compile_ctx_t *ctx, size_t imm_pos,
                                         uint32_t frame_stack_size) {
-    patch_u32(ctx->buf, ctx->buflen, imm_pos + 0,
+    lr_target_patch_u32(ctx->buf, ctx->buflen, imm_pos + 0,
               enc_movz(true, A64_X15, (uint16_t)(frame_stack_size & 0xFFFFu), 0));
-    patch_u32(ctx->buf, ctx->buflen, imm_pos + 4,
+    lr_target_patch_u32(ctx->buf, ctx->buflen, imm_pos + 4,
               enc_movk(true, A64_X15, (uint16_t)((frame_stack_size >> 16) & 0xFFFFu), 1));
 }
 
 /* ---- Streaming direct-emission ISel ------------------------------------ */
-
-typedef struct a64_stream_phi_copy {
-    uint32_t pred_block_id;
-    uint32_t succ_block_id;
-    uint32_t dest_vreg;
-    lr_operand_t src_op;
-    bool emitted;
-} a64_stream_phi_copy_t;
 
 typedef struct a64_deferred_term {
     bool pending;
@@ -1140,113 +1022,11 @@ typedef struct a64_direct_ctx {
     bool block_offset_pending;
     uint32_t next_vreg;
     lr_type_t *ret_type;
-    a64_stream_phi_copy_t *phi_copies;
+    lr_target_phi_copy_t *phi_copies;
     uint32_t phi_copy_count;
     uint32_t phi_copy_cap;
     a64_deferred_term_t deferred;
 } a64_direct_ctx_t;
-
-static lr_operand_t a64_operand_from_desc(const lr_operand_desc_t *desc) {
-    lr_operand_t out;
-    memset(&out, 0, sizeof(out));
-    if (!desc) {
-        out.kind = LR_VAL_UNDEF;
-        return out;
-    }
-    out.kind = (lr_operand_kind_t)desc->kind;
-    out.type = desc->type;
-    out.global_offset = desc->global_offset;
-    switch (desc->kind) {
-    case LR_OP_KIND_VREG:
-        out.vreg = desc->vreg;
-        break;
-    case LR_OP_KIND_IMM_I64:
-        out.imm_i64 = desc->imm_i64;
-        break;
-    case LR_OP_KIND_IMM_F64:
-        out.imm_f64 = desc->imm_f64;
-        break;
-    case LR_OP_KIND_BLOCK:
-        out.block_id = desc->block_id;
-        break;
-    case LR_OP_KIND_GLOBAL:
-        out.global_id = desc->global_id;
-        break;
-    default:
-        break;
-    }
-    return out;
-}
-
-static void a64_direct_note_vregs(a64_direct_ctx_t *ctx,
-                                  const lr_compile_inst_desc_t *desc) {
-    if (desc->dest != 0 && desc->dest >= ctx->next_vreg)
-        ctx->next_vreg = desc->dest + 1u;
-    for (uint32_t i = 0; i < desc->num_operands; i++) {
-        if (desc->operands[i].kind == LR_OP_KIND_VREG &&
-            desc->operands[i].vreg >= ctx->next_vreg)
-            ctx->next_vreg = desc->operands[i].vreg + 1u;
-    }
-}
-
-static int a64_direct_ensure_fixup_cap(a64_direct_ctx_t *ctx) {
-    a64_compile_ctx_t *cc = &ctx->cc;
-    if (cc->num_fixups < cc->fixup_cap)
-        return 0;
-    uint32_t new_cap = cc->fixup_cap == 0 ? 16u : cc->fixup_cap * 2u;
-    a64_fixup_t *nf = lr_arena_array_uninit(cc->arena, a64_fixup_t, new_cap);
-    if (!nf)
-        return -1;
-    if (cc->fixup_cap > 0)
-        memcpy(nf, cc->fixups, sizeof(a64_fixup_t) * cc->fixup_cap);
-    cc->fixups = nf;
-    cc->fixup_cap = new_cap;
-    return 0;
-}
-
-static int a64_direct_ensure_block_offsets(a64_direct_ctx_t *ctx,
-                                           uint32_t block_id) {
-    a64_compile_ctx_t *cc = &ctx->cc;
-    if (block_id < cc->num_block_offsets)
-        return 0;
-    uint32_t new_cap = cc->num_block_offsets == 0 ? 8u : cc->num_block_offsets;
-    while (new_cap <= block_id)
-        new_cap *= 2u;
-    size_t *nb = lr_arena_array_uninit(cc->arena, size_t, new_cap);
-    size_t *ne = lr_arena_array_uninit(cc->arena, size_t, new_cap);
-    if (!nb || !ne)
-        return -1;
-    if (cc->num_block_offsets > 0) {
-        memcpy(nb, cc->block_offsets,
-               sizeof(size_t) * cc->num_block_offsets);
-        memcpy(ne, cc->block_entry_offsets,
-               sizeof(size_t) * cc->num_block_offsets);
-    }
-    for (uint32_t i = cc->num_block_offsets; i < new_cap; i++)
-        nb[i] = SIZE_MAX;
-    for (uint32_t i = cc->num_block_offsets; i < new_cap; i++)
-        ne[i] = SIZE_MAX;
-    cc->block_offsets = nb;
-    cc->block_entry_offsets = ne;
-    cc->num_block_offsets = new_cap;
-    return 0;
-}
-
-static int a64_direct_ensure_phi_copy_cap(a64_direct_ctx_t *ctx) {
-    if (ctx->phi_copy_count < ctx->phi_copy_cap)
-        return 0;
-    uint32_t new_cap = ctx->phi_copy_cap == 0 ? 8u : ctx->phi_copy_cap * 2u;
-    a64_stream_phi_copy_t *np = lr_arena_array_uninit(
-        ctx->cc.arena, a64_stream_phi_copy_t, new_cap);
-    if (!np)
-        return -1;
-    if (ctx->phi_copy_cap > 0)
-        memcpy(np, ctx->phi_copies,
-               sizeof(a64_stream_phi_copy_t) * ctx->phi_copy_cap);
-    ctx->phi_copies = np;
-    ctx->phi_copy_cap = new_cap;
-    return 0;
-}
 
 static void a64_direct_emit_phi_copies_for_edge(a64_direct_ctx_t *ctx,
                                                 uint32_t pred,
@@ -1265,12 +1045,12 @@ static void a64_direct_emit_phi_copies_for_edge(a64_direct_ctx_t *ctx,
             ctx->phi_copies[i].succ_block_id != succ)
             continue;
         src_op = &ctx->phi_copies[i].src_op;
-        dst_sz = vreg_slot_size(cc, ctx->phi_copies[i].dest_vreg);
+        dst_sz = lr_target_vreg_slot_size(&cc->frame, ctx->phi_copies[i].dest_vreg);
         if (dst_sz < 8)
             dst_sz = 8;
         tmp_vreg = stage_base + staged;
         ctx->next_vreg = tmp_vreg + 1u;
-        tmp_off = alloc_slot(cc, tmp_vreg, dst_sz);
+        tmp_off = lr_target_alloc_slot(&cc->frame, tmp_vreg, dst_sz, 8);
         if (dst_sz <= 8) {
             emit_load_operand(cc, src_op, A64_X9);
             emit_store_slot(cc, tmp_vreg, A64_X9);
@@ -1352,9 +1132,9 @@ static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
     case LR_OP_BR: {
         a64_direct_emit_phi_copies_for_edge(ctx, dt->block_id,
                                             dt->ops[0].block_id);
-        if (a64_direct_ensure_fixup_cap(ctx) != 0) return -1;
+        if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0) return -1;
         emit_jmp_a64(cc, dt->ops[0].block_id);
-        cc->fixups[cc->num_fixups - 1].source = dt->block_id;
+        cc->frame.fixups[cc->frame.num_fixups - 1].source = dt->block_id;
         break;
     }
     case LR_OP_CONDBR: {
@@ -1365,7 +1145,7 @@ static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
         uint32_t true_id;
         uint32_t false_id;
         emit_load_operand(cc, &dt->ops[0], A64_X9);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_ands_reg(false, A64_X9, A64_X9));
         true_id = dt->ops[1].block_id;
         false_id = dt->ops[2].block_id;
@@ -1374,16 +1154,16 @@ static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
            cmp; b.ne true_path; false_copies; b false; true_path: true_copies; b true */
         cond = lr_cc_to_a64(LR_CC_NE);
         jcc_insn_pos = cc->pos;
-        emit_u32(cc->buf, &cc->pos, cc->buflen, 0x54000000u | cond);
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen, 0x54000000u | cond);
 
         a64_direct_emit_phi_copies_for_edge(ctx, dt->block_id, false_id);
-        if (a64_direct_ensure_fixup_cap(ctx) != 0) return -1;
+        if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0) return -1;
         emit_jmp_a64(cc, false_id);
-        cc->fixups[cc->num_fixups - 1].source = dt->block_id;
+        cc->frame.fixups[cc->frame.num_fixups - 1].source = dt->block_id;
 
         true_path_pos = cc->pos;
         jcc_imm = ((int64_t)true_path_pos - (int64_t)jcc_insn_pos) / 4;
-        patch_u32(cc->buf, cc->buflen, jcc_insn_pos,
+        lr_target_patch_u32(cc->buf, cc->buflen, jcc_insn_pos,
                   0x54000000u |
                   (((uint32_t)jcc_imm & 0x7FFFFu) << 5) |
                   cond);
@@ -1392,9 +1172,9 @@ static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
            scratch-register cache left behind by the branch condition. */
         invalidate_cached_gprs_a64(cc);
         a64_direct_emit_phi_copies_for_edge(ctx, dt->block_id, true_id);
-        if (a64_direct_ensure_fixup_cap(ctx) != 0) return -1;
+        if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0) return -1;
         emit_jmp_a64(cc, true_id);
-        cc->fixups[cc->num_fixups - 1].source = dt->block_id;
+        cc->frame.fixups[cc->frame.num_fixups - 1].source = dt->block_id;
         break;
     }
     default:
@@ -1446,26 +1226,26 @@ static int aarch64_compile_begin(void **compile_ctx,
     cc->buf = buf;
     cc->buflen = buflen;
     cc->pos = 0;
-    cc->stack_size = 0;
-    cc->stack_slots = lr_arena_array(arena, int32_t, initial_slots);
-    cc->stack_slot_sizes = lr_arena_array(arena, uint32_t, initial_slots);
-    cc->num_stack_slots = initial_slots;
-    cc->static_alloca_offsets = NULL;
-    cc->num_static_alloca_offsets = 0;
-    cc->block_offsets = lr_arena_array_uninit(arena, size_t, 8);
-    cc->block_entry_offsets = lr_arena_array_uninit(arena, size_t, 8);
-    cc->num_block_offsets = 8;
-    for (uint32_t i = 0; i < 8; i++) cc->block_offsets[i] = SIZE_MAX;
-    for (uint32_t i = 0; i < 8; i++) cc->block_entry_offsets[i] = SIZE_MAX;
-    cc->fixups = lr_arena_array_uninit(arena, a64_fixup_t, 16);
-    cc->num_fixups = 0;
-    cc->fixup_cap = 16;
-    cc->arena = arena;
-    cc->obj_ctx = mod ? mod->obj_ctx : NULL;
+    cc->frame.stack_size = 0;
+    cc->frame.stack_slots = lr_arena_array(arena, int32_t, initial_slots);
+    cc->frame.stack_slot_sizes = lr_arena_array(arena, uint32_t, initial_slots);
+    cc->frame.num_stack_slots = initial_slots;
+    cc->frame.static_alloca_offsets = NULL;
+    cc->frame.num_static_alloca_offsets = 0;
+    cc->frame.block_offsets = lr_arena_array_uninit(arena, size_t, 8);
+    cc->frame.block_entry_offsets = lr_arena_array_uninit(arena, size_t, 8);
+    cc->frame.num_block_offsets = 8;
+    for (uint32_t i = 0; i < 8; i++) cc->frame.block_offsets[i] = SIZE_MAX;
+    for (uint32_t i = 0; i < 8; i++) cc->frame.block_entry_offsets[i] = SIZE_MAX;
+    cc->frame.fixups = lr_arena_array_uninit(arena, lr_target_fixup_t, 16);
+    cc->frame.num_fixups = 0;
+    cc->frame.fixup_cap = 16;
+    cc->frame.arena = arena;
+    cc->frame.obj_ctx = mod ? mod->obj_ctx : NULL;
     cc->mod = mod;
-    cc->sym_defined = NULL;
-    cc->sym_funcs = NULL;
-    cc->sym_count = 0;
+    cc->frame.sym_defined = NULL;
+    cc->frame.sym_funcs = NULL;
+    cc->frame.sym_count = 0;
     cc->x9_holds_vreg = UINT32_MAX;
     cc->x10_holds_vreg = UINT32_MAX;
     cc->current_inst = NULL;
@@ -1476,7 +1256,7 @@ static int aarch64_compile_begin(void **compile_ctx,
                         ? func_meta->func->name
                         : "<anon>";
 
-    attach_obj_symbol_meta_cache(cc);
+    lr_target_attach_obj_symbol_meta_cache(&cc->frame);
 
     if (cc->func_is_vararg) {
         uint32_t stack_used = 0;
@@ -1516,7 +1296,7 @@ static int aarch64_compile_begin(void **compile_ctx,
             if (a64_is_complex8_fp(pty) && fp_used + 2 <= 8) {
                 /* complex(4) HFA arrives in two single-precision FP regs
                    (s n, n+1); store both lanes into the 8-byte slot. */
-                int32_t off = alloc_slot(cc, param_vregs[i], 8);
+                int32_t off = lr_target_alloc_slot(&cc->frame, param_vregs[i], 8, 8);
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen,
                               param_fp_regs[fp_used], A64_FP, off, 4);
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen,
@@ -1525,7 +1305,7 @@ static int aarch64_compile_begin(void **compile_ctx,
             } else if (a64_is_complex16(pty) && fp_used + 2 <= 8) {
                 /* complex(8) HFA arrives in two double-precision FP regs
                    (d n, n+1); store both lanes into the 16-byte slot. */
-                int32_t off = alloc_slot(cc, param_vregs[i], 16);
+                int32_t off = lr_target_alloc_slot(&cc->frame, param_vregs[i], 16, 8);
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen,
                               param_fp_regs[fp_used], A64_FP, off, 8);
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen,
@@ -1583,13 +1363,13 @@ static int aarch64_compile_set_block(void *compile_ctx, uint32_t block_id) {
         if (a64_flush_deferred_terminator(ctx) != 0)
             return -1;
     }
-    if (a64_direct_ensure_block_offsets(ctx, block_id) != 0)
+    if (lr_target_ensure_block_offsets(&ctx->cc.frame, block_id) != 0)
         return -1;
     ctx->current_block_id = block_id;
     ctx->has_current_block = true;
-    if (ctx->cc.block_offsets[block_id] == SIZE_MAX) {
-        ctx->cc.block_offsets[block_id] = ctx->cc.pos;
-        ctx->cc.block_entry_offsets[block_id] = ctx->cc.pos;
+    if (ctx->cc.frame.block_offsets[block_id] == SIZE_MAX) {
+        ctx->cc.frame.block_offsets[block_id] = ctx->cc.pos;
+        ctx->cc.frame.block_entry_offsets[block_id] = ctx->cc.pos;
     }
     /* Entering a new block must invalidate cached register mappings before
        emitting non-PHI instructions, but keep offsets bound for empty blocks. */
@@ -1628,20 +1408,20 @@ static int aarch64_compile_emit(void *compile_ctx,
     }
 
     cc = &ctx->cc;
-    a64_direct_note_vregs(ctx, desc);
+    lr_target_note_vregs(&ctx->next_vreg, desc);
 
-    if (a64_direct_ensure_fixup_cap(ctx) != 0)
+    if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0)
         return -1;
 
     uint32_t nops = desc->num_operands;
 
     if (nops > 16) {
-        ops_ptr = lr_arena_array_uninit(cc->arena, lr_operand_t, nops);
+        ops_ptr = lr_arena_array_uninit(cc->frame.arena, lr_operand_t, nops);
         if (!ops_ptr)
             return -1;
     }
     for (uint32_t i = 0; i < nops; i++)
-        ops_ptr[i] = a64_operand_from_desc(&desc->operands[i]);
+        ops_ptr[i] = lr_operand_from_desc(&desc->operands[i]);
     memset(&inst_header, 0, sizeof(inst_header));
     inst_header.op = desc->op;
     inst_header.operands = ops_ptr;
@@ -1682,23 +1462,23 @@ static int aarch64_compile_emit(void *compile_ctx,
         bool is64 = lr_type_size(desc->type) > 4;
         switch (desc->op) {
         case LR_OP_ADD:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_add_reg(is64, A64_X9, A64_X9, A64_X10));
             break;
         case LR_OP_SUB:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_sub_reg(is64, A64_X9, A64_X9, A64_X10));
             break;
         case LR_OP_AND:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_logic_reg(0x8A000000u, is64, A64_X9, A64_X9, A64_X10));
             break;
         case LR_OP_OR:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_logic_reg(0xAA000000u, is64, A64_X9, A64_X9, A64_X10));
             break;
         case LR_OP_XOR:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_logic_reg(0xCA000000u, is64, A64_X9, A64_X9, A64_X10));
             break;
         default: break;
@@ -1710,7 +1490,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         emit_load_operand(cc, &ops[0], A64_X9);
         emit_load_operand(cc, &ops[1], A64_X10);
         bool is64 = lr_type_size(desc->type) > 4;
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_mul(is64, A64_X9, A64_X9, A64_X10));
         emit_store_slot(cc, desc->dest, A64_X9);
         break;
@@ -1723,19 +1503,19 @@ static int aarch64_compile_emit(void *compile_ctx,
         emit_load_fp_operand(cc, &ops[1], FP_SCRATCH1, fsize);
         switch (desc->op) {
         case LR_OP_FADD:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_fadd(fsize, FP_SCRATCH0, FP_SCRATCH0, FP_SCRATCH1));
             break;
         case LR_OP_FSUB:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_fsub(fsize, FP_SCRATCH0, FP_SCRATCH0, FP_SCRATCH1));
             break;
         case LR_OP_FMUL:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_fmul(fsize, FP_SCRATCH0, FP_SCRATCH0, FP_SCRATCH1));
             break;
         case LR_OP_FDIV:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_fdiv(fsize, FP_SCRATCH0, FP_SCRATCH0, FP_SCRATCH1));
             break;
         default: break;
@@ -1750,7 +1530,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         emit_load_fp_operand(cc, &ops[1], A64_D1, fsize);
         uintptr_t fn = fsize == 4 ? (uintptr_t)fmodf : (uintptr_t)fmod;
         emit_move_imm_ctx(cc, A64_X16, (int64_t)fn, true);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  0xD63F0000u | ((uint32_t)A64_X16 << 5));
         invalidate_cached_gprs_a64(cc);
         emit_store_fp_slot(cc, desc->dest, A64_D0, fsize);
@@ -1760,7 +1540,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         uint8_t fsize = (desc->type &&
                          desc->type->kind == LR_TYPE_FLOAT) ? 4 : 8;
         emit_load_fp_operand(cc, &ops[0], FP_SCRATCH0, fsize);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_fneg(fsize, FP_SCRATCH0, FP_SCRATCH0));
         emit_store_fp_slot(cc, desc->dest, FP_SCRATCH0, fsize);
         break;
@@ -1783,25 +1563,25 @@ static int aarch64_compile_emit(void *compile_ctx,
             if (w0 > 0 && w0 < opw) {
                 uint8_t sh = (uint8_t)(64 - w0);
                 emit_move_imm_ctx(cc, A64_X12, (int64_t)sh, true);
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_lslv(true, A64_X9, A64_X9, A64_X12));
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_asrv(true, A64_X9, A64_X9, A64_X12));
             }
             if (w1 > 0 && w1 < opw) {
                 uint8_t sh = (uint8_t)(64 - w1);
                 emit_move_imm_ctx(cc, A64_X12, (int64_t)sh, true);
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_lslv(true, A64_X10, A64_X10, A64_X12));
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_asrv(true, A64_X10, A64_X10, A64_X12));
             }
         }
         emit_mov_reg(cc->buf, &cc->pos, cc->buflen, A64_X11, A64_X9, is64);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  is_unsigned ? enc_udiv(is64, A64_X9, A64_X9, A64_X10)
                              : enc_sdiv(is64, A64_X9, A64_X9, A64_X10));
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_msub(is64, A64_X11, A64_X9, A64_X10, A64_X11));
         invalidate_cached_reg_a64(cc, A64_X9);
         if (desc->op == LR_OP_SREM || desc->op == LR_OP_UREM)
@@ -1820,23 +1600,23 @@ static int aarch64_compile_emit(void *compile_ctx,
             if (lhs_width > 0 && lhs_width < op_width) {
                 uint8_t shift = (uint8_t)(64u - lhs_width);
                 emit_move_imm_ctx(cc, A64_X11, (int64_t)shift, true);
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_lslv(true, A64_X9, A64_X9, A64_X11));
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_asrv(true, A64_X9, A64_X9, A64_X11));
             }
         }
         switch (desc->op) {
         case LR_OP_SHL:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lslv(is64, A64_X9, A64_X9, A64_X10));
             break;
         case LR_OP_LSHR:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lsrv(is64, A64_X9, A64_X9, A64_X10));
             break;
         case LR_OP_ASHR:
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_asrv(is64, A64_X9, A64_X9, A64_X10));
             break;
         default: break;
@@ -1852,21 +1632,21 @@ static int aarch64_compile_emit(void *compile_ctx,
         if (ibits > 0 && ibits < 32) {
             uint8_t shift = (uint8_t)(64u - ibits);
             emit_move_imm_ctx(cc, A64_X11, (int64_t)shift, true);
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lslv(true, A64_X9, A64_X9, A64_X11));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      icmp_pred_is_signed((lr_icmp_pred_t)desc->icmp_pred)
                          ? enc_asrv(true, A64_X9, A64_X9, A64_X11)
                          : enc_lsrv(true, A64_X9, A64_X9, A64_X11));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lslv(true, A64_X10, A64_X10, A64_X11));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      icmp_pred_is_signed((lr_icmp_pred_t)desc->icmp_pred)
                          ? enc_asrv(true, A64_X10, A64_X10, A64_X11)
                          : enc_lsrv(true, A64_X10, A64_X10, A64_X11));
         }
         bool is64 = lr_type_size(ops[0].type) > 4;
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_subs_reg(is64, A64_X9, A64_X10));
         uint8_t icc = lr_target_cc_from_icmp(
             (lr_icmp_pred_t)desc->icmp_pred);
@@ -1876,12 +1656,12 @@ static int aarch64_compile_emit(void *compile_ctx,
     }
     case LR_OP_SELECT: {
         emit_load_operand(cc, &ops[0], A64_X9);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_ands_reg(false, A64_X9, A64_X9));
         emit_load_operand(cc, &ops[2], A64_X9);  /* false value */
         emit_load_operand(cc, &ops[1], A64_X10); /* true value */
         uint8_t cond = lr_cc_to_a64(LR_CC_NE);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_csel(true, A64_X9, A64_X10, A64_X9, cond));
         emit_store_slot(cc, desc->dest, A64_X9);
         break;
@@ -1919,19 +1699,19 @@ static int aarch64_compile_emit(void *compile_ctx,
             int64_t count = (nops > 0) ? ops[0].imm_i64 : 1;
             size_t total_sz;
             int32_t off = lr_target_lookup_static_alloca_offset(
-                cc->static_alloca_offsets, cc->num_static_alloca_offsets,
+                cc->frame.static_alloca_offsets, cc->frame.num_static_alloca_offsets,
                 desc->dest);
             if (count < 1)
                 count = 1;
             total_sz = elem_sz * (size_t)count;
             if (off == 0) {
-                cc->stack_size = (uint32_t)align_up_size(cc->stack_size,
+                cc->frame.stack_size = (uint32_t)lr_target_align_up(cc->frame.stack_size,
                                                          elem_align);
-                cc->stack_size += (uint32_t)total_sz;
-                off = -(int32_t)cc->stack_size;
+                cc->frame.stack_size += (uint32_t)total_sz;
+                off = -(int32_t)cc->frame.stack_size;
                 lr_target_set_static_alloca_offset(
-                    cc->arena, &cc->static_alloca_offsets,
-                    &cc->num_static_alloca_offsets, desc->dest, off);
+                    cc->frame.arena, &cc->frame.static_alloca_offsets,
+                    &cc->frame.num_static_alloca_offsets, desc->dest, off);
             }
             emit_addr(cc->buf, &cc->pos, cc->buflen, A64_X9, A64_FP, off);
             emit_store_slot(cc, desc->dest, A64_X9);
@@ -1939,24 +1719,24 @@ static int aarch64_compile_emit(void *compile_ctx,
             emit_load_operand(cc, &ops[0], A64_X9);
             if (elem_sz != 1) {
                 emit_move_imm_ctx(cc, A64_X10, (int64_t)elem_sz, true);
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_mul(true, A64_X9, A64_X9, A64_X10));
             }
             if (elem_align < 16)
                 elem_align = 16;
             emit_move_imm_ctx(cc, A64_X10, (int64_t)(elem_align - 1u), true);
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_add_reg(true, A64_X9, A64_X9, A64_X10));
             emit_move_imm_ctx(cc, A64_X10, -(int64_t)elem_align, true);
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_logic_reg(0x8A000000u, true, A64_X9, A64_X9, A64_X10));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_add_imm(true, A64_X14, A64_SP, 0));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_sub_reg(true, A64_X14, A64_X14, A64_X9));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_add_imm(true, A64_SP, A64_X14, 0));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_add_imm(true, A64_X9, A64_SP, 0));
             emit_store_slot(cc, desc->dest, A64_X9);
         }
@@ -1968,7 +1748,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         if (load_sz == 0)
             load_sz = 8;
         if (load_sz > 8) {
-            int32_t dst_off = alloc_slot(cc, desc->dest, load_sz);
+            int32_t dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, load_sz, 8);
             emit_mem_copy_base_to_base(cc, A64_FP, dst_off, A64_X9, 0, load_sz);
         } else {
             emit_load(cc->buf, &cc->pos, cc->buflen, A64_X9, A64_X9, 0,
@@ -2012,7 +1792,7 @@ static int aarch64_compile_emit(void *compile_ctx,
                 if (step.const_byte_offset == 0)
                     continue;
                 emit_move_imm_ctx(cc, A64_X10, step.const_byte_offset, true);
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_add_reg(true, A64_X9, A64_X9, A64_X10));
                 continue;
             }
@@ -2020,10 +1800,10 @@ static int aarch64_compile_emit(void *compile_ctx,
             emit_signext_index_reg(cc, A64_X10, step.runtime_signext_bytes);
             if (step.runtime_elem_size != 1) {
                 emit_move_imm_ctx(cc, A64_X11, (int64_t)step.runtime_elem_size, true);
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_mul(true, A64_X10, A64_X10, A64_X11));
             }
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_add_reg(true, A64_X9, A64_X9, A64_X10));
         }
         emit_store_slot(cc, desc->dest, A64_X9);
@@ -2035,9 +1815,9 @@ static int aarch64_compile_emit(void *compile_ctx,
         if (src_bits > 0 && src_bits < 64) {
             uint8_t shift = (uint8_t)(64 - src_bits);
             emit_move_imm_ctx(cc, A64_X10, (int64_t)shift, true);
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lslv(true, A64_X9, A64_X9, A64_X10));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_asrv(true, A64_X9, A64_X9, A64_X10));
         }
         emit_store_slot(cc, desc->dest, A64_X9);
@@ -2049,9 +1829,9 @@ static int aarch64_compile_emit(void *compile_ctx,
         if (src_bits > 0 && src_bits < 64) {
             uint8_t shift = (uint8_t)(64 - src_bits);
             emit_move_imm_ctx(cc, A64_X10, (int64_t)shift, true);
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lslv(true, A64_X9, A64_X9, A64_X10));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lsrv(true, A64_X9, A64_X9, A64_X10));
         }
         emit_store_slot(cc, desc->dest, A64_X9);
@@ -2063,9 +1843,9 @@ static int aarch64_compile_emit(void *compile_ctx,
         if (dst_bits > 0 && dst_bits < 64) {
             uint8_t shift = (uint8_t)(64 - dst_bits);
             emit_move_imm_ctx(cc, A64_X10, (int64_t)shift, true);
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lslv(true, A64_X9, A64_X9, A64_X10));
-            emit_u32(cc->buf, &cc->pos, cc->buflen,
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                      enc_lsrv(true, A64_X9, A64_X9, A64_X10));
         }
         emit_store_slot(cc, desc->dest, A64_X9);
@@ -2082,7 +1862,7 @@ static int aarch64_compile_emit(void *compile_ctx,
                          ops[0].type->kind == LR_TYPE_FLOAT) ? 4 : 8;
         emit_load_fp_operand(cc, &ops[0], FP_SCRATCH0, fsize);
         emit_load_fp_operand(cc, &ops[1], FP_SCRATCH1, fsize);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_fcmp(fsize, FP_SCRATCH0, FP_SCRATCH1));
         uint8_t fcc = lr_target_cc_from_fcmp(
             (lr_fcmp_pred_t)desc->fcmp_pred);
@@ -2097,11 +1877,11 @@ static int aarch64_compile_emit(void *compile_ctx,
         {
             size_t src_sz = lr_type_size(ops[0].type);
             if (src_sz <= 4) {
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          0x93407C00u | ((uint32_t)A64_X9 << 5) | A64_X9);
             }
         }
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_scvtf(fsize, FP_SCRATCH0, A64_X9));
         emit_store_fp_slot(cc, desc->dest, FP_SCRATCH0, fsize);
         break;
@@ -2115,13 +1895,13 @@ static int aarch64_compile_emit(void *compile_ctx,
             if (src_bits > 0 && src_bits < 64) {
                 uint8_t shift = (uint8_t)(64 - src_bits);
                 emit_move_imm_ctx(cc, A64_X10, (int64_t)shift, true);
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_lslv(true, A64_X9, A64_X9, A64_X10));
-                emit_u32(cc->buf, &cc->pos, cc->buflen,
+                lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                          enc_lsrv(true, A64_X9, A64_X9, A64_X10));
             }
         }
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_ucvtf(fsize, FP_SCRATCH0, A64_X9));
         emit_store_fp_slot(cc, desc->dest, FP_SCRATCH0, fsize);
         break;
@@ -2130,7 +1910,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         uint8_t fsize = (ops[0].type &&
                          ops[0].type->kind == LR_TYPE_FLOAT) ? 4 : 8;
         emit_load_fp_operand(cc, &ops[0], FP_SCRATCH0, fsize);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_fcvtzs(fsize, A64_X9, FP_SCRATCH0));
         emit_store_slot(cc, desc->dest, A64_X9);
         break;
@@ -2139,21 +1919,21 @@ static int aarch64_compile_emit(void *compile_ctx,
         uint8_t fsize = (ops[0].type &&
                          ops[0].type->kind == LR_TYPE_FLOAT) ? 4 : 8;
         emit_load_fp_operand(cc, &ops[0], FP_SCRATCH0, fsize);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_fcvtzu(fsize, A64_X9, FP_SCRATCH0));
         emit_store_slot(cc, desc->dest, A64_X9);
         break;
     }
     case LR_OP_FPEXT: {
         emit_load_fp_operand(cc, &ops[0], FP_SCRATCH0, 4);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_fcvt_f32_to_f64(FP_SCRATCH0, FP_SCRATCH0));
         emit_store_fp_slot(cc, desc->dest, FP_SCRATCH0, 8);
         break;
     }
     case LR_OP_FPTRUNC: {
         emit_load_fp_operand(cc, &ops[0], FP_SCRATCH0, 8);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  enc_fcvt_f64_to_f32(FP_SCRATCH0, FP_SCRATCH0));
         emit_store_fp_slot(cc, desc->dest, FP_SCRATCH0, 4);
         break;
@@ -2177,26 +1957,26 @@ static int aarch64_compile_emit(void *compile_ctx,
             field_sz = 8;
 
         if (have_path && nops > 0 && ops[0].kind == LR_VAL_VREG) {
-            bool src_indirect = vreg_uses_indirect_aggregate_storage(
-                cc, ops[0].vreg, agg_sz);
+            bool src_indirect = lr_target_vreg_uses_indirect_aggregate_storage(
+                &cc->frame, ops[0].vreg, agg_sz);
             if (field_sz > 8) {
-                int32_t dst_off = alloc_slot(cc, desc->dest, field_sz);
+                int32_t dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, field_sz, 8);
                 if (src_indirect) {
-                    int32_t src_off = alloc_slot(cc, ops[0].vreg, 8);
+                    int32_t src_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, 8, 8);
                     emit_load(cc->buf, &cc->pos, cc->buflen,
                               A64_X10, A64_FP, src_off, 8);
                     emit_mem_copy_base_to_base(cc, A64_FP, dst_off,
                                                A64_X10, (int32_t)field_off,
                                                field_sz);
                 } else {
-                    int32_t src_off = alloc_slot(cc, ops[0].vreg, 8) +
+                    int32_t src_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, 8, 8) +
                                       (int32_t)field_off;
                     emit_mem_copy_base_to_base(cc, A64_FP, dst_off,
                                                A64_FP, src_off, field_sz);
                 }
             } else {
                 if (src_indirect) {
-                    int32_t src_off = alloc_slot(cc, ops[0].vreg, 8);
+                    int32_t src_off = lr_target_alloc_slot(&cc->frame, ops[0].vreg, 8, 8);
                     emit_load(cc->buf, &cc->pos, cc->buflen,
                               A64_X10, A64_FP, src_off, 8);
                     emit_load(cc->buf, &cc->pos, cc->buflen, A64_X9,
@@ -2213,7 +1993,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         if (nops > 0 && (ops[0].kind == LR_VAL_UNDEF ||
                           ops[0].kind == LR_VAL_NULL)) {
             if (field_sz > 8) {
-                int32_t dst_off = alloc_slot(cc, desc->dest, field_sz);
+                int32_t dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, field_sz, 8);
                 emit_mem_zero_base(cc, A64_FP, dst_off, field_sz);
             } else {
                 emit_move_imm_ctx(cc, A64_X9, 0, true);
@@ -2232,7 +2012,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         int32_t dst_off;
 
         if (agg_sz < 8) agg_sz = 8;
-        dst_off = alloc_slot(cc, desc->dest, agg_sz);
+        dst_off = lr_target_alloc_slot(&cc->frame, desc->dest, agg_sz, 8);
 
         if (nops > 0) {
             if (ops[0].kind == LR_VAL_VREG) {
@@ -2294,7 +2074,7 @@ static int aarch64_compile_emit(void *compile_ctx,
                 if (nops >= 3) {
                     emit_load_operand(cc, &ops_ptr[1], A64_X9);
                     emit_load_operand(cc, &ops_ptr[2], A64_X10);
-                    emit_u32(cc->buf, &cc->pos, cc->buflen,
+                    lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                              enc_subs_reg(cmp_is64, A64_X9, A64_X10));
                     switch (cmp_intrin) {
                     case A64_INT_CMP_INTRIN_UMAX: cond = 2; break;  /* hs */
@@ -2303,7 +2083,7 @@ static int aarch64_compile_emit(void *compile_ctx,
                     case A64_INT_CMP_INTRIN_SMIN: cond = 13; break; /* le */
                     default: cond = 0; break;
                     }
-                    emit_u32(cc->buf, &cc->pos, cc->buflen,
+                    lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                              enc_csel(cmp_is64, A64_X9, A64_X9, A64_X10, cond));
                     if (desc->type && desc->type->kind != LR_TYPE_VOID)
                         emit_store_slot(cc, desc->dest, A64_X9);
@@ -2608,7 +2388,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         }
 
         emit_load_operand(cc, &ops_ptr[0], A64_X16);
-        emit_u32(cc->buf, &cc->pos, cc->buflen,
+        lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
                  0xD63F0000u | ((uint32_t)A64_X16 << 5));
 
         if (stack_bytes > 0)
@@ -2622,7 +2402,7 @@ static int aarch64_compile_emit(void *compile_ctx,
             if (a64_is_complex16(desc->type)) {
                 /* complex(8) returned in d0:d1 (PCS); store the two doubles
                    into a 16-byte inline slot for the dest aggregate. */
-                int32_t off = alloc_slot(cc, desc->dest, 16);
+                int32_t off = lr_target_alloc_slot(&cc->frame, desc->dest, 16, 8);
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen, A64_D0,
                               A64_FP, off, 8);
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen, A64_D1,
@@ -2630,7 +2410,7 @@ static int aarch64_compile_emit(void *compile_ctx,
             } else if (a64_is_complex8_fp(desc->type)) {
                 /* complex(4) returned in s0:s1 (PCS); store the two floats
                    into an 8-byte inline slot for the dest aggregate. */
-                int32_t off = alloc_slot(cc, desc->dest, 8);
+                int32_t off = lr_target_alloc_slot(&cc->frame, desc->dest, 8, 8);
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen, A64_D0,
                               A64_FP, off, 4);
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen, A64_D1,
@@ -2649,7 +2429,7 @@ static int aarch64_compile_emit(void *compile_ctx,
             size_t phi_sz = desc->type ? lr_type_size(desc->type) : 8;
             if (phi_sz < 8)
                 phi_sz = 8;
-            (void)alloc_slot(cc, desc->dest, phi_sz);
+            (void)lr_target_alloc_slot(&cc->frame, desc->dest, phi_sz, 8);
         }
         break;
     case LR_OP_UNREACHABLE:
@@ -2668,9 +2448,9 @@ static int aarch64_compile_emit(void *compile_ctx,
 
 /* Patches a b (kind 0) or b.cond fixup to branch to target_off.  Fails
    when the displacement does not fit the instruction. */
-static int a64_patch_branch_fixup(a64_compile_ctx_t *cc, const a64_fixup_t *fx,
+static int a64_patch_branch_fixup(a64_compile_ctx_t *cc, const lr_target_fixup_t *fx,
                                   size_t target_off) {
-    int64_t imm = ((int64_t)target_off - (int64_t)fx->insn_pos) / 4;
+    int64_t imm = ((int64_t)target_off - (int64_t)fx->pos) / 4;
     uint32_t insn;
     if (fx->kind == 0) {
         if (imm < -(1LL << 25) || imm >= (1LL << 25))
@@ -2681,7 +2461,7 @@ static int a64_patch_branch_fixup(a64_compile_ctx_t *cc, const a64_fixup_t *fx,
             return -1;
         insn = 0x54000000u | (((uint32_t)imm & 0x7FFFFu) << 5) | (fx->cond & 0xF);
     }
-    patch_u32(cc->buf, cc->buflen, fx->insn_pos, insn);
+    lr_target_patch_u32(cc->buf, cc->buflen, fx->pos, insn);
     return 0;
 }
 
@@ -2702,10 +2482,10 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
        that applies the copies then jumps to the original target.  Patch the
        original branch instruction to redirect through the stub. */
     {
-        uint32_t orig_num_fixups = cc->num_fixups;
+        uint32_t orig_num_fixups = cc->frame.num_fixups;
         for (uint32_t fi = 0; fi < orig_num_fixups; fi++) {
-            uint32_t source = cc->fixups[fi].source;
-            uint32_t target = cc->fixups[fi].target;
+            uint32_t source = cc->frame.fixups[fi].source;
+            uint32_t target = cc->frame.fixups[fi].target;
             bool has_late = false;
             for (uint32_t pi = 0; pi < ctx->phi_copy_count; pi++) {
                 if (ctx->phi_copies[pi].pred_block_id == source &&
@@ -2729,25 +2509,25 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
                                     &ctx->phi_copies[pi].src_op);
             }
             invalidate_cached_gprs_a64(cc);
-            if (a64_direct_ensure_fixup_cap(ctx) != 0)
+            if (lr_target_ensure_fixup_cap(&ctx->cc.frame) != 0)
                 return -1;
             emit_jmp_a64(cc, target);
-            cc->fixups[cc->num_fixups - 1].source = UINT32_MAX;
+            cc->frame.fixups[cc->frame.num_fixups - 1].source = UINT32_MAX;
             /* Patch original branch to jump to stub instead */
-            if (a64_patch_branch_fixup(cc, &cc->fixups[fi], stub_pos) != 0)
+            if (a64_patch_branch_fixup(cc, &cc->frame.fixups[fi], stub_pos) != 0)
                 return -1;
-            cc->fixups[fi].target = UINT32_MAX;
+            cc->frame.fixups[fi].target = UINT32_MAX;
         }
     }
 
-    for (uint32_t i = 0; i < cc->num_fixups; i++) {
+    for (uint32_t i = 0; i < cc->frame.num_fixups; i++) {
         size_t target_off = SIZE_MAX;
-        if (cc->fixups[i].target == UINT32_MAX) continue;
-        if (cc->fixups[i].target_pos_hint != SIZE_MAX) {
-            target_off = cc->fixups[i].target_pos_hint;
-        } else if (cc->fixups[i].target < cc->num_block_offsets) {
-            size_t entry = cc->block_entry_offsets[cc->fixups[i].target];
-            size_t off = cc->block_offsets[cc->fixups[i].target];
+        if (cc->frame.fixups[i].target == UINT32_MAX) continue;
+        if (cc->frame.fixups[i].target_pos_hint != SIZE_MAX) {
+            target_off = cc->frame.fixups[i].target_pos_hint;
+        } else if (cc->frame.fixups[i].target < cc->frame.num_block_offsets) {
+            size_t entry = cc->frame.block_entry_offsets[cc->frame.fixups[i].target];
+            size_t off = cc->frame.block_offsets[cc->frame.fixups[i].target];
             if (entry != SIZE_MAX && off != SIZE_MAX)
                 target_off = entry < off ? entry : off;
             else if (entry != SIZE_MAX)
@@ -2756,12 +2536,12 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
                 target_off = off;
         }
         if (target_off == SIZE_MAX ||
-            a64_patch_branch_fixup(cc, &cc->fixups[i], target_off) != 0)
+            a64_patch_branch_fixup(cc, &cc->frame.fixups[i], target_off) != 0)
             return -1;
     }
 
     patch_prologue_stack_adjust(cc, ctx->prologue_patch_pos,
-                                (cc->stack_size + 15u) & ~15u);
+                                (cc->frame.stack_size + 15u) & ~15u);
 
     *out_len = cc->pos;
     if (cc->pos > cc->buflen)
@@ -2777,23 +2557,14 @@ static int aarch64_compile_add_phi_copy(void *compile_ctx,
     a64_direct_ctx_t *ctx = (a64_direct_ctx_t *)compile_ctx;
     if (!ctx || !src_op)
         return -1;
-    if (a64_direct_ensure_phi_copy_cap(ctx) != 0)
-        return -1;
 
-    {
-        size_t copy_sz = src_op->type ? lr_type_size(src_op->type) : 8;
-        if (copy_sz < 8)
-            copy_sz = 8;
-        (void)alloc_slot(&ctx->cc, dest_vreg, copy_sz);
-    }
-
-    a64_stream_phi_copy_t *entry = &ctx->phi_copies[ctx->phi_copy_count++];
-    entry->pred_block_id = pred_block_id;
-    entry->succ_block_id = succ_block_id;
-    entry->dest_vreg = dest_vreg;
-    entry->src_op = a64_operand_from_desc(src_op);
-    entry->emitted = false;
-    return 0;
+    (void)lr_target_alloc_slot(&ctx->cc.frame, dest_vreg,
+                               src_op->type ? lr_type_size(src_op->type) : 8,
+                               8);
+    return lr_target_push_phi_copy(ctx->cc.frame.arena, &ctx->phi_copies,
+                                   &ctx->phi_copy_count, &ctx->phi_copy_cap,
+                                   pred_block_id, succ_block_id, dest_vreg,
+                                   src_op);
 }
 
 static const lr_target_t aarch64_target = {
