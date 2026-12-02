@@ -734,6 +734,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         )
 
         add_test(
+            NAME liric_cli_exe_riscv64gc_qemu_alloca_select
+            COMMAND ${CMAKE_COMMAND}
+                -DCLI=$<TARGET_FILE:liric_bin>
+                -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/ll/riscv_alloca_select_42.ll
+                -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}/liric_cli_exe_riscv64gc_qemu_alloca_select
+                -DTARGET=riscv64gc
+                -DQEMU=${QEMU_RISCV64_EXE}
+                -DEXPECT_RC=42
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_liric_cli_riscv_qemu_run.cmake
+        )
+
+        add_test(
             NAME liric_cli_exe_riscv64gc_qemu_intrinsic_math
             COMMAND ${CMAKE_COMMAND}
                 -DCLI=$<TARGET_FILE:liric_bin>
