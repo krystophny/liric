@@ -97,14 +97,12 @@ static char *read_stream_to_string(FILE *f, size_t *out_len) {
 static void usage(FILE *out) {
     fprintf(out,
             "usage: liric_runtime_archive --input-bc PATH --output PATH "
-            "[--target TARGET] [--backend isel|copy_patch|llvm]\n");
+            "[--target TARGET] [--backend isel|llvm]\n");
 }
 
 static lr_session_backend_t parse_backend(const char *s) {
     if (!s || strcmp(s, "isel") == 0)
         return LR_SESSION_BACKEND_ISEL;
-    if (strcmp(s, "copy_patch") == 0)
-        return LR_SESSION_BACKEND_COPY_PATCH;
     if (strcmp(s, "llvm") == 0)
         return LR_SESSION_BACKEND_LLVM;
     return -1;
@@ -114,8 +112,8 @@ int main(int argc, char **argv) {
     const char *input_bc = NULL;
     const char *output = NULL;
     const char *target = NULL;
-    const char *backend_s = "copy_patch";
-    lr_session_backend_t backend = LR_SESSION_BACKEND_COPY_PATCH;
+    const char *backend_s = "isel";
+    lr_session_backend_t backend = LR_SESSION_BACKEND_ISEL;
     file_buf_t bc = {0};
     lr_session_config_t cfg;
     lr_error_t err = {0};

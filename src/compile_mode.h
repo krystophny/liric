@@ -5,7 +5,7 @@
 
 /* Parse mode text into enum; returns 0 on success. */
 
-/* Parse LIRIC_COMPILE_MODE from env; defaults to LR_COMPILE_COPY_PATCH. */
+/* Parse LIRIC_COMPILE_MODE from env; defaults to LR_COMPILE_ISEL. */
 lr_compile_mode_t lr_compile_mode_from_env(void);
 
 const char *lr_compile_mode_name(lr_compile_mode_t mode);

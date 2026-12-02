@@ -1348,7 +1348,6 @@ typedef struct x86_deferred_term {
 typedef struct x86_direct_ctx {
     x86_compile_ctx_t cc;
     size_t prologue_patch_pos;
-    lr_compile_mode_t mode;
     uint32_t current_block_id;
     bool has_current_block;
     bool block_offset_pending;
@@ -1804,7 +1803,6 @@ static int x86_64_compile_begin(void **compile_ctx,
     if (!ctx)
         return -1;
     memset(ctx, 0, sizeof(*ctx));
-    ctx->mode = func_meta->mode;
     ctx->next_vreg = func_meta->next_vreg;
     ret_type = func_meta->ret_type ? func_meta->ret_type : mod->type_void;
     ctx->ret_type = ret_type;
@@ -3177,11 +3175,6 @@ static int x86_64_compile_end(void *compile_ctx, size_t *out_len) {
     x86_compile_ctx_t *cc;
     if (!ctx || !out_len)
         return -1;
-
-#if !defined(__x86_64__) && !defined(_M_X64)
-    if (ctx->mode == LR_COMPILE_COPY_PATCH)
-        return -1;
-#endif
 
     if (ctx->block_offset_pending) {
         ctx->cc.block_offsets[ctx->current_block_id] = ctx->cc.pos;

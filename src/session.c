@@ -29,7 +29,6 @@ typedef enum session_mode {
 typedef enum session_backend {
     SESSION_BACKEND_DEFAULT = 0,
     SESSION_BACKEND_ISEL = 1,
-    SESSION_BACKEND_COPY_PATCH = 2,
     SESSION_BACKEND_LLVM = 3,
 } session_backend_t;
 
@@ -586,13 +585,8 @@ static int session_backend_to_mode(session_backend_t backend,
         return -1;
     switch (backend) {
     case SESSION_BACKEND_DEFAULT:
-        *out_mode = LR_COMPILE_COPY_PATCH;
-        return 0;
     case SESSION_BACKEND_ISEL:
         *out_mode = LR_COMPILE_ISEL;
-        return 0;
-    case SESSION_BACKEND_COPY_PATCH:
-        *out_mode = LR_COMPILE_COPY_PATCH;
         return 0;
     case SESSION_BACKEND_LLVM:
         *out_mode = LR_COMPILE_LLVM;
@@ -604,14 +598,11 @@ static int session_backend_to_mode(session_backend_t backend,
 
 static uint32_t session_runtime_archive_backend(const struct lr_session *s) {
     if (!s)
-        return (uint32_t)SESSION_BACKEND_COPY_PATCH;
+        return (uint32_t)SESSION_BACKEND_ISEL;
     switch (s->cfg.backend) {
     case SESSION_BACKEND_DEFAULT:
-        return (uint32_t)SESSION_BACKEND_COPY_PATCH;
     case SESSION_BACKEND_ISEL:
         return (uint32_t)SESSION_BACKEND_ISEL;
-    case SESSION_BACKEND_COPY_PATCH:
-        return (uint32_t)SESSION_BACKEND_COPY_PATCH;
     case SESSION_BACKEND_LLVM:
         return (uint32_t)SESSION_BACKEND_LLVM;
     default:
@@ -2177,7 +2168,7 @@ struct lr_session *lr_session_create(const void *cfg_ptr,
     const session_config_t *cfg = (const session_config_t *)cfg_ptr;
     struct lr_session *s = NULL;
     lr_arena_t *arena = NULL;
-    lr_compile_mode_t mode = LR_COMPILE_COPY_PATCH;
+    lr_compile_mode_t mode = LR_COMPILE_ISEL;
     err_clear(err);
 
     if (cfg) {
@@ -2191,7 +2182,7 @@ struct lr_session *lr_session_create(const void *cfg_ptr,
             return NULL;
         }
     } else {
-        mode = LR_COMPILE_COPY_PATCH;
+        mode = LR_COMPILE_ISEL;
     }
 
     s = (struct lr_session *)calloc(1, sizeof(*s));
@@ -2787,7 +2778,7 @@ int lr_session_func_end(struct lr_session *s, void **out_addr,
        lr_func_finalize would DCE instructions whose users haven't been
        emitted yet.  Both steps happen later when the full module is
        available: LLVM via its own verifier/optimizer after serialization,
-       isel/copy_patch via lr_target_compile. */
+       isel via lr_target_compile. */
     if (!s->compile_active &&
         module_jit_deferred_until_lookup(s) && !out_addr) {
         finish_function_state(s);
@@ -3360,7 +3351,7 @@ int lr_session_emit_object(struct lr_session *s, const char *path,
     if (!emit)
         return -1;
     rc = lr_emit_module_object_path_mode(emit, s->cfg.target,
-                                         s->jit ? s->jit->mode : LR_COMPILE_COPY_PATCH,
+                                         s->jit ? s->jit->mode : LR_COMPILE_ISEL,
                                          path, s->cfg.opt_level, backend_err,
                                          sizeof(backend_err));
     lr_emission_clone_release(&clone);
@@ -3392,7 +3383,7 @@ int lr_session_emit_object_stream(struct lr_session *s, FILE *out,
     }
 
     /* IR mode: compile from IR using session's compile mode */
-    lr_compile_mode_t mode = s->jit ? s->jit->mode : LR_COMPILE_COPY_PATCH;
+    lr_compile_mode_t mode = s->jit ? s->jit->mode : LR_COMPILE_ISEL;
     const lr_target_t *target = session_resolve_target(s);
     if (!target) {
         err_set(err, S_ERR_BACKEND, "target not found");
@@ -3509,7 +3500,7 @@ int lr_session_emit_exe(struct lr_session *s, const char *path,
             return -1;
         rc = lr_emit_module_executable_path_mode(
                 emit, s->cfg.target,
-                s->jit ? s->jit->mode : LR_COMPILE_COPY_PATCH,
+                s->jit ? s->jit->mode : LR_COMPILE_ISEL,
                 path, entry, s->cfg.opt_level,
                 backend_err, sizeof(backend_err));
         lr_emission_clone_release(&clone);

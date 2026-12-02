@@ -1135,7 +1135,6 @@ typedef struct a64_deferred_term {
 typedef struct a64_direct_ctx {
     a64_compile_ctx_t cc;
     size_t prologue_patch_pos;
-    lr_compile_mode_t mode;
     uint32_t current_block_id;
     bool has_current_block;
     bool block_offset_pending;
@@ -1425,7 +1424,6 @@ static int aarch64_compile_begin(void **compile_ctx,
     if (!ctx)
         return -1;
     memset(ctx, 0, sizeof(*ctx));
-    ctx->mode = func_meta->mode;
     ctx->next_vreg = func_meta->next_vreg;
     ret_type = func_meta->ret_type ? func_meta->ret_type : mod->type_void;
     ctx->ret_type = ret_type;

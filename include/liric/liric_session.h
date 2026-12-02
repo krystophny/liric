@@ -26,14 +26,13 @@ typedef enum lr_session_mode {
 typedef enum lr_session_backend {
     LR_SESSION_BACKEND_DEFAULT = 0,
     LR_SESSION_BACKEND_ISEL = 1,
-    LR_SESSION_BACKEND_COPY_PATCH = 2,
     LR_SESSION_BACKEND_LLVM = 3,
 } lr_session_backend_t;
 
 typedef struct lr_session_config {
     lr_session_mode_t mode;
     const char *target;
-    lr_session_backend_t backend; /* default: LR_SESSION_BACKEND_COPY_PATCH */
+    lr_session_backend_t backend; /* default: LR_SESSION_BACKEND_ISEL */
     /* LLVM AOT optimization level: 0 = none (default, direct/unoptimized),
        1/2/3 = LLVM -O1/-O2/-O3 pass pipelines. Only the LLVM backend honors
        nonzero values. */

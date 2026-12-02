@@ -135,7 +135,7 @@ int test_target_riscv64_split_resolves(void) {
     return 0;
 }
 
-int test_target_copy_patch_entrypoints_available(void) {
+int test_target_streaming_entrypoints_available(void) {
     const char *names[] = {"x86_64", "aarch64", "riscv64gc", "riscv64im"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         const lr_target_t *t = lr_target_by_name(names[i]);
@@ -145,7 +145,6 @@ int test_target_copy_patch_entrypoints_available(void) {
         TEST_ASSERT(t->compile_set_block != NULL, "target has compile_set_block");
         TEST_ASSERT(t->compile_end != NULL, "target has compile_end");
         TEST_ASSERT(lr_target_can_compile(t, LR_COMPILE_ISEL), "target supports isel mode");
-        TEST_ASSERT(lr_target_can_compile(t, LR_COMPILE_COPY_PATCH), "target supports copy_patch mode");
     }
     return 0;
 }
@@ -167,118 +166,13 @@ int test_target_requires_full_streaming_hooks(void) {
     t.compile_set_block = noop_compile_set_block;
     TEST_ASSERT(lr_target_can_compile(&t, LR_COMPILE_ISEL),
                 "target with full streaming hooks supports isel");
-    TEST_ASSERT(lr_target_can_compile(&t, LR_COMPILE_COPY_PATCH),
-                "target with full streaming hooks supports copy_patch");
     TEST_ASSERT(!lr_target_can_compile(&t, LR_COMPILE_LLVM),
                 "target compile contract rejects llvm mode");
 
     t.compile_emit = NULL;
-    TEST_ASSERT(!lr_target_can_compile(&t, LR_COMPILE_COPY_PATCH),
+    TEST_ASSERT(!lr_target_can_compile(&t, LR_COMPILE_ISEL),
                 "target without emit hook is rejected");
     return 0;
-}
-
-int test_target_copy_patch_fallback_matches_isel_for_non_x86(void) {
-    const char *src =
-        "define i64 @sum(i64 %a, i64 %b) {\n"
-        "entry:\n"
-        "  %c = add i64 %a, %b\n"
-        "  ret i64 %c\n"
-        "}\n";
-    const char *targets[] = {"aarch64", "riscv64gc", "riscv64im"};
-    char err[256] = {0};
-    lr_module_t *m = lr_parse_ll(src, strlen(src), err, sizeof(err));
-    TEST_ASSERT(m != NULL, "parse module");
-    TEST_ASSERT(m->first_func != NULL, "module has function");
-
-    for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
-        const lr_target_t *t = lr_target_by_name(targets[i]);
-        lr_arena_t *a_isel = NULL;
-        lr_arena_t *a_cp = NULL;
-        uint8_t isel_buf[4096];
-        uint8_t cp_buf[4096];
-        size_t isel_len = 0;
-        size_t cp_len = 0;
-        int rc_isel;
-        int rc_cp;
-
-        TEST_ASSERT(t != NULL, "target exists");
-        TEST_ASSERT(lr_target_can_compile(t, LR_COMPILE_ISEL), "target supports isel mode");
-        TEST_ASSERT(lr_target_can_compile(t, LR_COMPILE_COPY_PATCH), "target supports copy_patch mode");
-
-        a_isel = lr_arena_create(0);
-        a_cp = lr_arena_create(0);
-        TEST_ASSERT(a_isel != NULL && a_cp != NULL, "arena create");
-
-        rc_isel = lr_target_compile(t, LR_COMPILE_ISEL, m->first_func, m,
-                                    isel_buf, sizeof(isel_buf), &isel_len, a_isel);
-        rc_cp = lr_target_compile(t, LR_COMPILE_COPY_PATCH, m->first_func, m,
-                                  cp_buf, sizeof(cp_buf), &cp_len, a_cp);
-
-        lr_arena_destroy(a_isel);
-        lr_arena_destroy(a_cp);
-
-        TEST_ASSERT(rc_isel == 0, "isel compile succeeds");
-        TEST_ASSERT(rc_cp == 0, "copy-patch compile succeeds");
-        TEST_ASSERT(isel_len == cp_len, "fallback length matches isel");
-        TEST_ASSERT(memcmp(isel_buf, cp_buf, cp_len) == 0, "fallback bytes match isel");
-    }
-
-    lr_module_free(m);
-    return 0;
-}
-
-int test_target_copy_patch_matches_isel_for_x86_streaming(void) {
-#if !defined(__x86_64__) && !defined(_M_X64)
-    return 0;
-#else
-    const char *src =
-        "define i64 @mix(i64 %a, i64 %b) {\n"
-        "entry:\n"
-        "  %sum = add i64 %a, %b\n"
-        "  %cmp = icmp sgt i64 %a, %b\n"
-        "  %sel = select i1 %cmp, i64 %sum, i64 %b\n"
-        "  ret i64 %sel\n"
-        "}\n";
-    const lr_target_t *t = lr_target_by_name("x86_64");
-    char err[256] = {0};
-    lr_module_t *m = lr_parse_ll(src, strlen(src), err, sizeof(err));
-    lr_arena_t *a_isel = NULL;
-    lr_arena_t *a_cp = NULL;
-    uint8_t isel_buf[4096];
-    uint8_t cp_buf[4096];
-    size_t isel_len = 0;
-    size_t cp_len = 0;
-    int rc_isel;
-    int rc_cp;
-
-    TEST_ASSERT(t != NULL, "x86_64 target exists");
-    TEST_ASSERT(m != NULL, "parse module");
-    TEST_ASSERT(m->first_func != NULL, "module has function");
-    TEST_ASSERT(lr_target_can_compile(t, LR_COMPILE_ISEL), "x86_64 supports isel");
-    TEST_ASSERT(lr_target_can_compile(t, LR_COMPILE_COPY_PATCH), "x86_64 supports copy_patch");
-
-    a_isel = lr_arena_create(0);
-    a_cp = lr_arena_create(0);
-    TEST_ASSERT(a_isel != NULL && a_cp != NULL, "arena create");
-
-    rc_isel = lr_target_compile(t, LR_COMPILE_ISEL, m->first_func, m,
-                                isel_buf, sizeof(isel_buf), &isel_len, a_isel);
-    rc_cp = lr_target_compile(t, LR_COMPILE_COPY_PATCH, m->first_func, m,
-                              cp_buf, sizeof(cp_buf), &cp_len, a_cp);
-
-    lr_arena_destroy(a_isel);
-    lr_arena_destroy(a_cp);
-
-    TEST_ASSERT(rc_isel == 0, "isel compile succeeds");
-    TEST_ASSERT(rc_cp == 0, "copy-patch compile succeeds");
-    TEST_ASSERT(isel_len == cp_len, "copy_patch length matches isel");
-    TEST_ASSERT(memcmp(isel_buf, cp_buf, cp_len) == 0,
-                "copy_patch bytes match isel (streaming parity)");
-
-    lr_module_free(m);
-    return 0;
-#endif
 }
 
 int test_target_x86_streaming_hooks_isel_smoke(void) {
@@ -344,79 +238,6 @@ int test_target_x86_streaming_hooks_isel_smoke(void) {
 
     TEST_ASSERT_EQ(t->compile_end(compile_ctx, &code_len), 0, "compile_end succeeds");
     TEST_ASSERT(code_len > 0, "generated code");
-
-    lr_arena_destroy(arena);
-    return 0;
-}
-
-int test_target_x86_streaming_hooks_copy_patch_smoke(void) {
-    lr_arena_t *arena = lr_arena_create(0);
-    lr_module_t *m = NULL;
-    const lr_target_t *t = lr_target_by_name("x86_64");
-    lr_type_t *params[2];
-    lr_compile_func_meta_t meta;
-    lr_operand_desc_t add_ops[2];
-    lr_operand_desc_t ret_ops[1];
-    lr_compile_inst_desc_t add_desc;
-    lr_compile_inst_desc_t ret_desc;
-    void *compile_ctx = NULL;
-    uint8_t code[4096];
-    size_t code_len = 0;
-    int rc;
-
-    TEST_ASSERT(arena != NULL, "arena create");
-    TEST_ASSERT(t != NULL, "x86_64 target exists");
-
-    m = lr_module_create(arena);
-    TEST_ASSERT(m != NULL, "module create");
-
-    params[0] = m->type_i32;
-    params[1] = m->type_i32;
-    memset(&meta, 0, sizeof(meta));
-    meta.ret_type = m->type_i32;
-    meta.param_types = params;
-    meta.num_params = 2;
-    meta.next_vreg = 4;
-    meta.mode = LR_COMPILE_COPY_PATCH;
-
-    rc = t->compile_begin(&compile_ctx, &meta, m, code, sizeof(code), arena);
-    TEST_ASSERT_EQ(rc, 0, "compile_begin succeeds");
-    TEST_ASSERT(compile_ctx != NULL, "compile ctx exists");
-    TEST_ASSERT_EQ(t->compile_set_block(compile_ctx, 0), 0, "set block 0");
-
-    memset(add_ops, 0, sizeof(add_ops));
-    add_ops[0].kind = LR_OP_KIND_VREG;
-    add_ops[0].type = m->type_i32;
-    add_ops[0].vreg = 1;
-    add_ops[1].kind = LR_OP_KIND_VREG;
-    add_ops[1].type = m->type_i32;
-    add_ops[1].vreg = 2;
-    memset(&add_desc, 0, sizeof(add_desc));
-    add_desc.op = LR_OP_ADD;
-    add_desc.type = m->type_i32;
-    add_desc.dest = 3;
-    add_desc.operands = add_ops;
-    add_desc.num_operands = 2;
-    TEST_ASSERT_EQ(t->compile_emit(compile_ctx, &add_desc), 0, "emit add");
-
-    memset(ret_ops, 0, sizeof(ret_ops));
-    ret_ops[0].kind = LR_OP_KIND_VREG;
-    ret_ops[0].type = m->type_i32;
-    ret_ops[0].vreg = 3;
-    memset(&ret_desc, 0, sizeof(ret_desc));
-    ret_desc.op = LR_OP_RET;
-    ret_desc.type = m->type_i32;
-    ret_desc.operands = ret_ops;
-    ret_desc.num_operands = 1;
-    TEST_ASSERT_EQ(t->compile_emit(compile_ctx, &ret_desc), 0, "emit ret");
-
-#if defined(__x86_64__) || defined(_M_X64)
-    TEST_ASSERT_EQ(t->compile_end(compile_ctx, &code_len), 0, "compile_end succeeds");
-    TEST_ASSERT(code_len > 0, "generated code");
-#else
-    TEST_ASSERT_EQ(t->compile_end(compile_ctx, &code_len), -1,
-                   "compile_end reports unsupported x86 copy-patch backend");
-#endif
 
     lr_arena_destroy(arena);
     return 0;
@@ -507,11 +328,8 @@ int test_target_aarch64_streaming_hooks_smoke(void) {
     lr_operand_desc_t ret_ops[1];
     lr_compile_inst_desc_t add_desc;
     lr_compile_inst_desc_t ret_desc;
-    lr_compile_mode_t modes[2] = {LR_COMPILE_ISEL, LR_COMPILE_COPY_PATCH};
-    uint8_t isel_code[4096];
-    uint8_t cp_code[4096];
-    size_t isel_len = 0;
-    size_t cp_len = 0;
+    uint8_t code[4096];
+    size_t code_len = 0;
 
     TEST_ASSERT(module_arena != NULL, "arena create");
     TEST_ASSERT(t != NULL, "aarch64 target exists");
@@ -522,12 +340,12 @@ int test_target_aarch64_streaming_hooks_smoke(void) {
     params[0] = m->type_i32;
     params[1] = m->type_i32;
 
-    for (size_t i = 0; i < 2; i++) {
+    {
         lr_arena_t *compile_arena = lr_arena_create(0);
         lr_compile_func_meta_t meta;
         void *compile_ctx = NULL;
-        uint8_t *out_buf = (i == 0) ? isel_code : cp_code;
-        size_t *out_len = (i == 0) ? &isel_len : &cp_len;
+        uint8_t *out_buf = code;
+        size_t *out_len = &code_len;
         int rc;
 
         TEST_ASSERT(compile_arena != NULL, "compile arena create");
@@ -537,7 +355,7 @@ int test_target_aarch64_streaming_hooks_smoke(void) {
         meta.param_types = params;
         meta.num_params = 2;
         meta.next_vreg = 4;
-        meta.mode = modes[i];
+        meta.mode = LR_COMPILE_ISEL;
 
         rc = t->compile_begin(&compile_ctx, &meta, m, out_buf, 4096, compile_arena);
         TEST_ASSERT_EQ(rc, 0, "compile_begin succeeds");
@@ -576,9 +394,6 @@ int test_target_aarch64_streaming_hooks_smoke(void) {
         lr_arena_destroy(compile_arena);
     }
 
-    TEST_ASSERT(isel_len == cp_len, "copy-patch fallback length matches isel");
-    TEST_ASSERT(memcmp(isel_code, cp_code, isel_len) == 0,
-                "copy-patch fallback bytes match isel");
 
     lr_arena_destroy(module_arena);
     return 0;
@@ -595,11 +410,8 @@ int test_target_aarch64_streaming_fp_convert_ops(void) {
     lr_compile_inst_desc_t uitofp_desc;
     lr_compile_inst_desc_t fptoui_desc;
     lr_compile_inst_desc_t ret_desc;
-    lr_compile_mode_t modes[2] = {LR_COMPILE_ISEL, LR_COMPILE_COPY_PATCH};
-    uint8_t isel_code[4096];
-    uint8_t cp_code[4096];
-    size_t isel_len = 0;
-    size_t cp_len = 0;
+    uint8_t code[4096];
+    size_t code_len = 0;
     const uint32_t ucvtf_d0_x9 = 0x9E630120u;
     const uint32_t fcvtzu_x9_d0 = 0x9E790009u;
 
@@ -611,12 +423,12 @@ int test_target_aarch64_streaming_fp_convert_ops(void) {
 
     params[0] = m->type_i32;
 
-    for (size_t i = 0; i < 2; i++) {
+    {
         lr_arena_t *compile_arena = lr_arena_create(0);
         lr_compile_func_meta_t meta;
         void *compile_ctx = NULL;
-        uint8_t *out_buf = (i == 0) ? isel_code : cp_code;
-        size_t *out_len = (i == 0) ? &isel_len : &cp_len;
+        uint8_t *out_buf = code;
+        size_t *out_len = &code_len;
         int rc;
 
         TEST_ASSERT(compile_arena != NULL, "compile arena create");
@@ -626,7 +438,7 @@ int test_target_aarch64_streaming_fp_convert_ops(void) {
         meta.param_types = params;
         meta.num_params = 1;
         meta.next_vreg = 4;
-        meta.mode = modes[i];
+        meta.mode = LR_COMPILE_ISEL;
 
         rc = t->compile_begin(&compile_ctx, &meta, m, out_buf, 4096, compile_arena);
         TEST_ASSERT_EQ(rc, 0, "compile_begin succeeds");
@@ -678,9 +490,6 @@ int test_target_aarch64_streaming_fp_convert_ops(void) {
         lr_arena_destroy(compile_arena);
     }
 
-    TEST_ASSERT(isel_len == cp_len, "copy-patch fallback length matches isel");
-    TEST_ASSERT(memcmp(isel_code, cp_code, isel_len) == 0,
-                "copy-patch fallback bytes match isel");
 
     lr_arena_destroy(module_arena);
     return 0;
@@ -698,12 +507,9 @@ int test_target_riscv64_streaming_hooks_smoke(void) {
         lr_operand_desc_t ret_ops[1];
         lr_compile_inst_desc_t add_desc;
         lr_compile_inst_desc_t ret_desc;
-        lr_compile_mode_t modes[2] = {LR_COMPILE_ISEL, LR_COMPILE_COPY_PATCH};
-        uint8_t isel_code[4096];
-        uint8_t cp_code[4096];
-        size_t isel_len = 0;
-        size_t cp_len = 0;
-
+            uint8_t code[4096];
+            size_t code_len = 0;
+    
         TEST_ASSERT(module_arena != NULL, "arena create");
         TEST_ASSERT(t != NULL, "riscv target exists");
 
@@ -713,12 +519,12 @@ int test_target_riscv64_streaming_hooks_smoke(void) {
         params[0] = m->type_i32;
         params[1] = m->type_i32;
 
-        for (size_t i = 0; i < 2; i++) {
+        {
             lr_arena_t *compile_arena = lr_arena_create(0);
             lr_compile_func_meta_t meta;
             void *compile_ctx = NULL;
-            uint8_t *out_buf = (i == 0) ? isel_code : cp_code;
-            size_t *out_len = (i == 0) ? &isel_len : &cp_len;
+            uint8_t *out_buf = code;
+            size_t *out_len = &code_len;
             int rc;
 
             TEST_ASSERT(compile_arena != NULL, "compile arena create");
@@ -728,7 +534,7 @@ int test_target_riscv64_streaming_hooks_smoke(void) {
             meta.param_types = params;
             meta.num_params = 2;
             meta.next_vreg = 4;
-            meta.mode = modes[i];
+            meta.mode = LR_COMPILE_ISEL;
 
             rc = t->compile_begin(&compile_ctx, &meta, m, out_buf, 4096, compile_arena);
             TEST_ASSERT_EQ(rc, 0, "compile_begin succeeds");
@@ -767,9 +573,6 @@ int test_target_riscv64_streaming_hooks_smoke(void) {
             lr_arena_destroy(compile_arena);
         }
 
-        TEST_ASSERT(isel_len == cp_len, "copy-patch fallback length matches isel");
-        TEST_ASSERT(memcmp(isel_code, cp_code, isel_len) == 0,
-                    "copy-patch fallback bytes match isel");
 
         lr_arena_destroy(module_arena);
     }

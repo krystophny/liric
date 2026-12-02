@@ -269,7 +269,6 @@ typedef struct rv_direct_ctx {
     size_t fpr_next;
     lr_module_t *mod;
     lr_arena_t *arena;
-    lr_compile_mode_t mode;
     const rv_features_t *feat;
     uint32_t current_block_id;
     bool has_current_block;
@@ -364,7 +363,6 @@ static int rv_compile_begin_common(void **compile_ctx,
     ctx->ec.pos = 0;
     ctx->mod = mod;
     ctx->arena = arena;
-    ctx->mode = func_meta->mode;
     ctx->feat = feat;
     ctx->next_vreg = func_meta->next_vreg;
 

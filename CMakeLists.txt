@@ -473,7 +473,6 @@ add_executable(test_liric
     tests/test_session.c
     tests/test_merge.c
     tests/test_objfile.c
-    tests/test_cp.c
     tests/test_platform_os.c
     tests/test_llvm_c_shim.c
 )
@@ -499,8 +498,6 @@ target_compile_definitions(test_tls PRIVATE
 add_test(NAME tls_storage_isel COMMAND test_tls)
 set_tests_properties(tls_storage_isel PROPERTIES ENVIRONMENT "LIRIC_COMPILE_MODE=isel")
 add_test(NAME tls_storage_roundtrip COMMAND test_tls --roundtrip)
-add_test(NAME tls_storage_copy_patch COMMAND test_tls)
-set_tests_properties(tls_storage_copy_patch PROPERTIES ENVIRONMENT "LIRIC_COMPILE_MODE=copy_patch")
 
 add_test(NAME tls_storage_object COMMAND ${CMAKE_COMMAND}
     -DTEST_TLS=$<TARGET_FILE:test_tls> -DCC=${CMAKE_C_COMPILER}

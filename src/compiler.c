@@ -77,9 +77,6 @@ static int backend_to_session_backend(lr_backend_t backend,
     case LR_BACKEND_ISEL:
         *out_backend = LR_SESSION_BACKEND_ISEL;
         return 0;
-    case LR_BACKEND_COPY_PATCH:
-        *out_backend = LR_SESSION_BACKEND_COPY_PATCH;
-        return 0;
     case LR_BACKEND_LLVM:
         *out_backend = LR_SESSION_BACKEND_LLVM;
         return 0;
@@ -94,7 +91,7 @@ lr_compiler_t *lr_compiler_create(const lr_compiler_config_t *cfg,
     lr_session_config_t scfg;
     lr_error_t serr = {0};
     lr_policy_t policy = LR_POLICY_DIRECT;
-    lr_backend_t backend = LR_BACKEND_COPY_PATCH;
+    lr_backend_t backend = LR_BACKEND_ISEL;
     const char *target = NULL;
 
     compiler_err_clear(err);
