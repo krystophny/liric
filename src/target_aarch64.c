@@ -123,12 +123,6 @@ static int32_t alloc_slot(a64_compile_ctx_t *ctx, uint32_t vreg, size_t size) {
     ctx->stack_size = (uint32_t)align_up_size(ctx->stack_size, 8);
     ctx->stack_size += (uint32_t)size;
     int32_t offset = -(int32_t)ctx->stack_size;
-    if (getenv("LIRIC_DBG_A64_SLOTS") != NULL) {
-        fprintf(stderr,
-                "[a64 slot] func=%s vreg=%u off=%d size=%zu\n",
-                ctx->func_name ? ctx->func_name : "<anon>",
-                vreg, offset, size);
-    }
     ctx->stack_slots[vreg] = offset;
     ctx->stack_slot_sizes[vreg] = (uint32_t)size;
     return offset;
@@ -468,32 +462,12 @@ static uint8_t lr_fp_cc_to_a64(uint8_t cc) {
 
 static void emit_load_slot(a64_compile_ctx_t *ctx, uint32_t vreg, uint8_t reg) {
     int32_t off = alloc_slot(ctx, vreg, 8);
-    {
-        const char *watch_off = getenv("LIRIC_DBG_A64_WATCH_OFF");
-        if (watch_off && watch_off[0] != '\0' &&
-            off == (int32_t)strtol(watch_off, NULL, 10)) {
-            fprintf(stderr,
-                    "[a64 slot-use] func=%s kind=load vreg=%u off=%d pos=%zu\n",
-                    ctx->func_name ? ctx->func_name : "<anon>",
-                    vreg, off, ctx->pos);
-        }
-    }
     emit_load(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP, off, 8);
     set_cached_reg_vreg_a64(ctx, reg, vreg);
 }
 
 static void emit_store_slot(a64_compile_ctx_t *ctx, uint32_t vreg, uint8_t reg) {
     int32_t off = alloc_slot(ctx, vreg, 8);
-    {
-        const char *watch_off = getenv("LIRIC_DBG_A64_WATCH_OFF");
-        if (watch_off && watch_off[0] != '\0' &&
-            off == (int32_t)strtol(watch_off, NULL, 10)) {
-            fprintf(stderr,
-                    "[a64 slot-use] func=%s kind=store vreg=%u off=%d pos=%zu\n",
-                    ctx->func_name ? ctx->func_name : "<anon>",
-                    vreg, off, ctx->pos);
-        }
-    }
     emit_store(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP, off, 8);
     set_cached_reg_vreg_a64(ctx, reg, vreg);
 }
@@ -736,29 +710,7 @@ static void emit_load_operand(a64_compile_ctx_t *ctx,
         int32_t static_alloca_off = lr_target_lookup_static_alloca_offset(
             ctx->static_alloca_offsets, ctx->num_static_alloca_offsets,
             op->vreg);
-        {
-            const char *watch_env = getenv("LIRIC_DBG_A64_WATCH_VREG");
-            if (watch_env && watch_env[0] != '\0') {
-                uint32_t watch = (uint32_t)strtoul(watch_env, NULL, 10);
-                if (op->vreg == watch) {
-                    fprintf(stderr,
-                            "[a64 watch-load] func=%s vreg=%u static_off=%d nstatic=%u pos=%zu\n",
-                            ctx->func_name ? ctx->func_name : "<anon>",
-                            op->vreg,
-                            static_alloca_off,
-                            ctx->num_static_alloca_offsets,
-                            ctx->pos);
-                }
-            }
-        }
-        if (static_alloca_off != 0 &&
-            getenv("LIRIC_DISABLE_STATIC_ALLOCA_ADDR") == NULL) {
-            if (getenv("LIRIC_DBG_A64_STATIC_ALLOCA") != NULL) {
-                fprintf(stderr,
-                        "[a64 static-alloca-load] func=%s vreg=%u off=%d pos=%zu\n",
-                        ctx->func_name ? ctx->func_name : "<anon>",
-                        op->vreg, static_alloca_off, ctx->pos);
-            }
+        if (static_alloca_off != 0) {
             emit_addr(ctx->buf, &ctx->pos, ctx->buflen, reg, A64_FP,
                       static_alloca_off);
             set_cached_reg_vreg_a64(ctx, reg, op->vreg);
@@ -1343,17 +1295,6 @@ static void a64_direct_emit_phi_copies_for_edge(a64_direct_ctx_t *ctx,
         dst_sz = vreg_slot_size(cc, ctx->phi_copies[i].dest_vreg);
         if (dst_sz < 8)
             dst_sz = 8;
-        if (getenv("LIRIC_DBG_A64_PHI") != NULL) {
-            fprintf(stderr,
-                    "[a64 phi edge] func=%s pred=%u succ=%u phase=stage dest=%u src_kind=%d src_vreg=%u\n",
-                    cc->func_name ? cc->func_name : "<anon>",
-                    pred, succ,
-                    ctx->phi_copies[i].dest_vreg,
-                    (int)ctx->phi_copies[i].src_op.kind,
-                    ctx->phi_copies[i].src_op.kind == LR_VAL_VREG
-                        ? ctx->phi_copies[i].src_op.vreg
-                        : 0u);
-        }
         tmp_vreg = stage_base + staged;
         ctx->next_vreg = tmp_vreg + 1u;
         tmp_off = alloc_slot(cc, tmp_vreg, dst_sz);
@@ -1384,14 +1325,6 @@ static void a64_direct_emit_phi_copies_for_edge(a64_direct_ctx_t *ctx,
         if (ctx->phi_copies[i].pred_block_id != pred ||
             ctx->phi_copies[i].succ_block_id != succ)
             continue;
-        if (getenv("LIRIC_DBG_A64_PHI") != NULL) {
-            fprintf(stderr,
-                    "[a64 phi edge] func=%s pred=%u succ=%u phase=apply dest=%u staged=%u\n",
-                    cc->func_name ? cc->func_name : "<anon>",
-                    pred, succ,
-                    ctx->phi_copies[i].dest_vreg,
-                    stage_base + staged);
-        }
         memset(&staged_src, 0, sizeof(staged_src));
         staged_src.kind = LR_VAL_VREG;
         staged_src.type = ctx->phi_copies[i].src_op.type;
@@ -1405,14 +1338,12 @@ static void a64_direct_emit_phi_copies_for_edge(a64_direct_ctx_t *ctx,
 static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
     a64_compile_ctx_t *cc;
     a64_deferred_term_t *dt;
-    bool dbg_term;
 
     if (!ctx || !ctx->deferred.pending)
         return 0;
 
     cc = &ctx->cc;
     dt = &ctx->deferred;
-    dbg_term = getenv("LIRIC_DBG_A64_TERM") != NULL;
     dt->pending = false;
 
     switch (dt->op) {
@@ -1446,12 +1377,6 @@ static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
         emit_epilogue_a64(cc);
         break;
     case LR_OP_BR: {
-        if (dbg_term) {
-            fprintf(stderr,
-                    "[a64 term] func=%s op=br pred=%u succ=%u\n",
-                    cc->func_name ? cc->func_name : "<anon>",
-                    dt->block_id, dt->ops[0].block_id);
-        }
         a64_direct_emit_phi_copies_for_edge(ctx, dt->block_id,
                                             dt->ops[0].block_id);
         if (a64_direct_ensure_fixup_cap(ctx) != 0) return -1;
@@ -1471,12 +1396,6 @@ static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
                  enc_ands_reg(false, A64_X9, A64_X9));
         true_id = dt->ops[1].block_id;
         false_id = dt->ops[2].block_id;
-        if (dbg_term) {
-            fprintf(stderr,
-                    "[a64 term] func=%s op=condbr pred=%u t=%u f=%u\n",
-                    cc->func_name ? cc->func_name : "<anon>",
-                    dt->block_id, true_id, false_id);
-        }
 
         /* Emit edge-specific copies:
            cmp; b.ne true_path; false_copies; b false; true_path: true_copies; b true */
@@ -1641,25 +1560,11 @@ static int aarch64_compile_begin(void **compile_ctx,
                               param_fp_regs[fp_used + 1], A64_FP, off + 8, 8);
                 fp_used += 2;
             } else if (lr_target_is_fp_abi_type(pty) && fp_used < 8) {
-                if (getenv("LIRIC_DBG_A64_PARAMS")) {
-                    fprintf(stderr,
-                            "[a64 param] func=%s idx=%u vreg=%u src=fpr%u ty=%d\n",
-                            cc->func_name ? cc->func_name : "<anon>",
-                            i, param_vregs[i], fp_used,
-                            pty ? (int)pty->kind : -1);
-                }
                 emit_store_fp_slot(cc, param_vregs[i],
                                    param_fp_regs[fp_used],
                                    lr_target_fp_abi_size(pty));
                 fp_used++;
             } else if (!lr_target_is_fp_abi_type(pty) && gp_used < 8) {
-                if (getenv("LIRIC_DBG_A64_PARAMS")) {
-                    fprintf(stderr,
-                            "[a64 param] func=%s idx=%u vreg=%u src=gpr%u ty=%d\n",
-                            cc->func_name ? cc->func_name : "<anon>",
-                            i, param_vregs[i], gp_used,
-                            pty ? (int)pty->kind : -1);
-                }
                 emit_store_slot(cc, param_vregs[i], param_regs[gp_used]);
                 gp_used++;
             } else {
@@ -1714,15 +1619,6 @@ static int aarch64_compile_set_block(void *compile_ctx, uint32_t block_id) {
         ctx->cc.block_offsets[block_id] = ctx->cc.pos;
         ctx->cc.block_entry_offsets[block_id] = ctx->cc.pos;
     }
-    if (getenv("LIRIC_DBG_A64_BLOCKS") != NULL) {
-        fprintf(stderr,
-                "[a64 block] func=%s block=%u pos=%zu off=%zu entry=%zu\n",
-                ctx->cc.func_name ? ctx->cc.func_name : "<anon>",
-                block_id,
-                ctx->cc.pos,
-                ctx->cc.block_offsets[block_id],
-                ctx->cc.block_entry_offsets[block_id]);
-    }
     /* Entering a new block must invalidate cached register mappings before
        emitting non-PHI instructions, but keep offsets bound for empty blocks. */
     ctx->block_offset_pending = true;
@@ -1766,39 +1662,6 @@ static int aarch64_compile_emit(void *compile_ctx,
         return -1;
 
     uint32_t nops = desc->num_operands;
-    {
-        const char *watch_env = getenv("LIRIC_DBG_A64_WATCH_VREG");
-        if (watch_env && watch_env[0] != '\0') {
-            uint32_t watch = (uint32_t)strtoul(watch_env, NULL, 10);
-            bool hit = (desc->dest == watch);
-            if (!hit) {
-                for (uint32_t i = 0; i < nops; i++) {
-                    if (desc->operands[i].kind == LR_OP_KIND_VREG &&
-                        desc->operands[i].vreg == watch) {
-                        hit = true;
-                        break;
-                    }
-                }
-            }
-            if (hit) {
-                fprintf(stderr,
-                        "[a64 watch] func=%s block=%u op=%d dest=%u nops=%u",
-                        cc->func_name ? cc->func_name : "<anon>",
-                        ctx->current_block_id,
-                        (int)desc->op,
-                        desc->dest,
-                        nops);
-                for (uint32_t i = 0; i < nops; i++) {
-                    if (desc->operands[i].kind == LR_OP_KIND_VREG) {
-                        fprintf(stderr, " op%u=v%u", i, desc->operands[i].vreg);
-                    } else {
-                        fprintf(stderr, " op%u=k%d", i, (int)desc->operands[i].kind);
-                    }
-                }
-                fprintf(stderr, "\n");
-            }
-        }
-    }
 
     if (nops > 16) {
         ops_ptr = lr_arena_array_uninit(cc->arena, lr_operand_t, nops);
@@ -2128,38 +1991,10 @@ static int aarch64_compile_emit(void *compile_ctx,
         break;
     }
     case LR_OP_LOAD: {
-        bool dbg_ls = getenv("LIRIC_DBG_A64_LOADSTORE") != NULL;
-        {
-            const char *watch_env = getenv("LIRIC_DBG_A64_WATCH_VREG");
-            if (watch_env && watch_env[0] != '\0') {
-                uint32_t watch = (uint32_t)strtoul(watch_env, NULL, 10);
-                if (nops > 0 && ops[0].kind == LR_VAL_VREG &&
-                    ops[0].vreg == watch) {
-                    fprintf(stderr,
-                            "[a64 load-op] func=%s block=%u src_vreg=%u src_kind=%d pos=%zu\n",
-                            cc->func_name ? cc->func_name : "<anon>",
-                            ctx->current_block_id,
-                            ops[0].vreg,
-                            (int)ops[0].kind,
-                            cc->pos);
-                }
-            }
-        }
         emit_load_operand(cc, &ops[0], A64_X9);
         size_t load_sz = lr_type_size(desc->type);
         if (load_sz == 0)
             load_sz = 8;
-        if (dbg_ls) {
-            fprintf(stderr,
-                    "[a64 load] func=%s block=%u dest=%u src_kind=%d src_vreg=%u desc_ty=%d load_sz=%zu\n",
-                    cc->func_name ? cc->func_name : "<anon>",
-                    ctx->current_block_id,
-                    desc->dest,
-                    (int)ops[0].kind,
-                    ops[0].kind == LR_VAL_VREG ? ops[0].vreg : 0u,
-                    desc->type ? (int)desc->type->kind : -1,
-                    load_sz);
-        }
         if (load_sz > 8) {
             int32_t dst_off = alloc_slot(cc, desc->dest, load_sz);
             emit_mem_copy_base_to_base(cc, A64_FP, dst_off, A64_X9, 0, load_sz);
@@ -2171,40 +2006,10 @@ static int aarch64_compile_emit(void *compile_ctx,
         break;
     }
     case LR_OP_STORE: {
-        bool dbg_ls = getenv("LIRIC_DBG_A64_LOADSTORE") != NULL;
-        {
-            const char *watch_env = getenv("LIRIC_DBG_A64_WATCH_VREG");
-            if (watch_env && watch_env[0] != '\0') {
-                uint32_t watch = (uint32_t)strtoul(watch_env, NULL, 10);
-                if (nops > 1 && ops[1].kind == LR_VAL_VREG &&
-                    ops[1].vreg == watch) {
-                    fprintf(stderr,
-                            "[a64 store-op] func=%s block=%u ptr_vreg=%u ptr_kind=%d pos=%zu\n",
-                            cc->func_name ? cc->func_name : "<anon>",
-                            ctx->current_block_id,
-                            ops[1].vreg,
-                            (int)ops[1].kind,
-                            cc->pos);
-                }
-            }
-        }
         emit_load_operand(cc, &ops[1], A64_X10);
         size_t store_sz = lr_type_size(ops[0].type);
         if (store_sz == 0)
             store_sz = 8;
-        if (dbg_ls) {
-            fprintf(stderr,
-                    "[a64 store] func=%s block=%u src_kind=%d src_vreg=%u src_ty=%d ptr_kind=%d ptr_vreg=%u ptr_ty=%d store_sz=%zu\n",
-                    cc->func_name ? cc->func_name : "<anon>",
-                    ctx->current_block_id,
-                    (int)ops[0].kind,
-                    ops[0].kind == LR_VAL_VREG ? ops[0].vreg : 0u,
-                    ops[0].type ? (int)ops[0].type->kind : -1,
-                    (int)ops[1].kind,
-                    ops[1].kind == LR_VAL_VREG ? ops[1].vreg : 0u,
-                    ops[1].type ? (int)ops[1].type->kind : -1,
-                    store_sz);
-        }
         if (store_sz > 8) {
             if (ops[0].kind == LR_VAL_IMM_I64 && ops[0].imm_i64 == 0) {
                 emit_mem_zero_base(cc, A64_X10, 0, store_sz);
@@ -2892,9 +2697,6 @@ static int aarch64_compile_emit(void *compile_ctx,
 static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
     a64_direct_ctx_t *ctx = (a64_direct_ctx_t *)compile_ctx;
     a64_compile_ctx_t *cc;
-    bool dbg_fixups = getenv("LIRIC_DBG_A64_FIXUPS") != NULL;
-    bool dbg_late_phi = getenv("LIRIC_DBG_A64_LATE_PHI") != NULL;
-    uint32_t unresolved_fixups = 0;
     if (!ctx || !out_len)
         return -1;
 
@@ -2924,13 +2726,6 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
             }
             if (!has_late)
                 continue;
-            if (dbg_late_phi) {
-                fprintf(stderr,
-                        "[a64 late-phi] func=%s source=%u target=%u fixup_insn=%zu kind=%u\n",
-                        cc->func_name ? cc->func_name : "<anon>",
-                        source, target, cc->fixups[fi].insn_pos,
-                        (unsigned)cc->fixups[fi].kind);
-            }
             size_t stub_pos = cc->pos;
             /* Late stubs are reached from runtime control-flow edges, so any
                compile-time register cache assumptions are invalid here. */
@@ -2939,16 +2734,6 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
                 if (ctx->phi_copies[pi].pred_block_id != source ||
                     ctx->phi_copies[pi].succ_block_id != target)
                     continue;
-                if (dbg_late_phi) {
-                    const lr_operand_t *sop = &ctx->phi_copies[pi].src_op;
-                    long long imm = (long long)(sop->kind == LR_VAL_IMM_I64
-                                                    ? sop->imm_i64
-                                                    : 0LL);
-                    fprintf(stderr,
-                            "[a64 late-phi copy] dest=%u src_kind=%d src_vreg=%u imm=%lld\n",
-                            ctx->phi_copies[pi].dest_vreg, (int)sop->kind,
-                            sop->kind == LR_VAL_VREG ? sop->vreg : 0u, imm);
-                }
                 emit_phi_copy_value(cc, ctx->phi_copies[pi].dest_vreg,
                                     &ctx->phi_copies[pi].src_op);
             }
@@ -2993,31 +2778,8 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
             else if (off != SIZE_MAX)
                 target_off = off;
         }
-        if (target_off == SIZE_MAX) {
-            unresolved_fixups++;
-            if (dbg_fixups) {
-                fprintf(stderr,
-                        "a64 unresolved fixup func=%s src=%u tgt=%u insn=%zu blocks=%u\n",
-                        cc->func_name ? cc->func_name : "<anon>",
-                        cc->fixups[i].source,
-                        cc->fixups[i].target,
-                        cc->fixups[i].insn_pos,
-                        cc->num_block_offsets);
-            }
+        if (target_off == SIZE_MAX)
             continue;
-        }
-        if (getenv("LIRIC_DBG_A64_FIXUPS") != NULL) {
-            fprintf(stderr,
-                    "[a64 patch] func=%s idx=%u src=%u tgt=%u insn=%zu hint=%zu off=%zu kind=%u\n",
-                    cc->func_name ? cc->func_name : "<anon>",
-                    i,
-                    cc->fixups[i].source,
-                    cc->fixups[i].target,
-                    cc->fixups[i].insn_pos,
-                    cc->fixups[i].target_pos_hint,
-                    target_off,
-                    (unsigned)cc->fixups[i].kind);
-        }
 
         int64_t target_pos = (int64_t)target_off;
         int64_t here = (int64_t)cc->fixups[i].insn_pos;
@@ -3040,11 +2802,6 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
 
     patch_prologue_stack_adjust(cc, ctx->prologue_patch_pos,
                                 (cc->stack_size + 15u) & ~15u);
-
-    if (unresolved_fixups != 0 && dbg_fixups) {
-        fprintf(stderr, "a64 unresolved fixup count func=%s count=%u\n",
-                cc->func_name ? cc->func_name : "<anon>", unresolved_fixups);
-    }
 
     *out_len = cc->pos;
     if (cc->pos > cc->buflen)
@@ -3076,14 +2833,6 @@ static int aarch64_compile_add_phi_copy(void *compile_ctx,
     entry->dest_vreg = dest_vreg;
     entry->src_op = a64_operand_from_desc(src_op);
     entry->emitted = false;
-    if (getenv("LIRIC_DBG_A64_PHI") != NULL) {
-        fprintf(stderr,
-                "[a64 phi add] func=%s pred=%u succ=%u dest=%u src_kind=%d src_vreg=%u\n",
-                ctx->cc.func_name ? ctx->cc.func_name : "<anon>",
-                pred_block_id, succ_block_id, dest_vreg,
-                (int)entry->src_op.kind,
-                entry->src_op.kind == LR_VAL_VREG ? entry->src_op.vreg : 0u);
-    }
     return 0;
 }
 

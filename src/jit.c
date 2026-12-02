@@ -266,20 +266,6 @@ static void lr_builtin_lfortran_printf(const char *format, const char *str,
     fflush(stdout);
 }
 
-static size_t jit_debug_strlen(const char *s) {
-    uintptr_t p = (uintptr_t)s;
-    void *ret = __builtin_return_address(0);
-    size_t n = 0;
-    fprintf(stderr, "jit_debug_strlen: p=%p ret=%p\n", (void *)p, ret);
-    if (p < 0x100000000ULL) {
-        fprintf(stderr, "jit_debug_strlen: low-pointer abort\n");
-        abort();
-    }
-    while (s && s[n] != '\0')
-        n++;
-    return n;
-}
-
 static uint64_t hash64_extend(uint64_t h, const void *data, size_t n) {
     const uint8_t *p = (const uint8_t *)data;
     for (size_t i = 0; i < n; i++) {
@@ -981,10 +967,6 @@ lr_jit_t *lr_jit_create_for_target(const char *target_name) {
     }
 
     register_builtin_symbols(j);
-    if (getenv("LIRIC_DBG_WRAP_STRLEN") != NULL) {
-        lr_jit_add_symbol(j, "strlen", (void *)(uintptr_t)jit_debug_strlen);
-        lr_jit_add_symbol(j, "_strlen", (void *)(uintptr_t)jit_debug_strlen);
-    }
 
     return j;
 }
@@ -1646,20 +1628,10 @@ static int apply_module_global_relocs(lr_jit_t *j, lr_module_t *m) {
 int lr_jit_materialize_globals(lr_jit_t *j, lr_module_t *m) {
     if (lr_tls_prepare_module(m) != 0)
         return -1;
-    int dbg_a = getenv("LIRIC_DEBUG_A") != NULL;
     /* First pass: allocate space and copy raw init_data for all globals */
     for (lr_global_t *g = m->first_global; g; g = g->next) {
         if (!g->name || !g->name[0] || g->tls_mode)
             continue;
-        if (dbg_a && strcmp(g->name, "a") == 0) {
-            void *probe = lookup_symbol(j, g->name);
-            size_t nlen = strlen(g->name);
-            unsigned b0 = (unsigned)(unsigned char)g->name[0];
-            unsigned b1 = (unsigned)(unsigned char)(nlen > 1 ? g->name[1] : 0);
-            fprintf(stderr,
-                    "liric_matglob pre jit=%p name=a len=%zu b0=%u b1=%u ext=%d init_size=%zu probe=%p\n",
-                    (void *)j, nlen, b0, b1, (int)g->is_external, g->init_size, probe);
-        }
         if (g->is_external) {
             uint32_t hash = symbol_hash(g->name);
             if (find_symbol_entry(j, g->name, hash))
@@ -1696,14 +1668,6 @@ int lr_jit_materialize_globals(lr_jit_t *j, lr_module_t *m) {
 
         j->data_size = off + size;
         lr_jit_add_symbol(j, g->name, dst);
-        if (dbg_a && strcmp(g->name, "a") == 0) {
-            float fv = 0.0f;
-            if (size >= sizeof(float))
-                memcpy(&fv, dst, sizeof(float));
-            fprintf(stderr,
-                    "liric_matglob add jit=%p name=a dst=%p size=%zu first_f32=%g\n",
-                    (void *)j, (void *)dst, size, (double)fv);
-        }
     }
 
     /* Initial relocation pass may already resolve globals/external symbols. */
