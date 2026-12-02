@@ -13,7 +13,6 @@ typedef struct lr_session lr_session_t;
 bool lr_bc_is_bitcode(const uint8_t *data, size_t len);
 
 /* Native LLVM bitcode parser — always available (no LLVM dependency). */
-bool lr_bc_parser_available(void);
 
 typedef struct lr_bc_inst_desc {
     lr_opcode_t op;

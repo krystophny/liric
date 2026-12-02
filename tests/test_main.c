@@ -103,7 +103,6 @@ int test_ir_finalize_peephole_constant_identity_and_branch(void);
 int test_ir_finalize_redundant_load_elimination(void);
 int test_ir_finalize_redundant_load_kept_after_store(void);
 int test_ir_inst_create_packs_operands_in_single_allocation(void);
-int test_ir_phi_copies_flat_arrays_preserve_emission_order(void);
 int test_headers_share_opcode_and_operand_types(void);
 int test_jit_add_symbol_updates_cached_lookup(void);
 int test_jit_ret_42(void);
@@ -432,7 +431,6 @@ int main(void) {
     RUN_TEST(test_ir_finalize_redundant_load_elimination);
     RUN_TEST(test_ir_finalize_redundant_load_kept_after_store);
     RUN_TEST(test_ir_inst_create_packs_operands_in_single_allocation);
-    RUN_TEST(test_ir_phi_copies_flat_arrays_preserve_emission_order);
     RUN_TEST(test_headers_share_opcode_and_operand_types);
 
     fprintf(stderr, "\nJIT tests:\n");

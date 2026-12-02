@@ -733,59 +733,6 @@ lr_stub_llvm_exp2_f32_begin:
     .double 0.69314718055994530942
 lr_stub_llvm_exp2_f32_end:
 
-.globl lr_stub_llvm_exp10_f64_begin
-.globl lr_stub_llvm_exp10_f64_end
-lr_stub_llvm_exp10_f64_begin:
-    adr x11, .Lexp10_f64_ln10
-    ldr d1, [x11]
-    fmul d0, d0, d1
-
-    fmov d2, #1.0
-    fmov d3, #1.0
-    mov x9, #1
-    mov x10, #24
-.Lexp10_f64_loop:
-    scvtf d4, x9
-    fmul d2, d2, d0
-    fdiv d2, d2, d4
-    fadd d3, d3, d2
-    add x9, x9, #1
-    cmp x9, x10
-    ble .Lexp10_f64_loop
-    fmov d0, d3
-    ret
-    .p2align 3
-.Lexp10_f64_ln10:
-    .double 2.30258509299404568402
-lr_stub_llvm_exp10_f64_end:
-
-.globl lr_stub_llvm_exp10_f32_begin
-.globl lr_stub_llvm_exp10_f32_end
-lr_stub_llvm_exp10_f32_begin:
-    fcvt d0, s0
-    adr x11, .Lexp10_f32_ln10
-    ldr d1, [x11]
-    fmul d0, d0, d1
-
-    fmov d2, #1.0
-    fmov d3, #1.0
-    mov x9, #1
-    mov x10, #20
-.Lexp10_f32_loop:
-    scvtf d4, x9
-    fmul d2, d2, d0
-    fdiv d2, d2, d4
-    fadd d3, d3, d2
-    add x9, x9, #1
-    cmp x9, x10
-    ble .Lexp10_f32_loop
-    fcvt s0, d3
-    ret
-    .p2align 3
-.Lexp10_f32_ln10:
-    .double 2.30258509299404568402
-lr_stub_llvm_exp10_f32_end:
-
 .globl lr_stub_llvm_log_f64_begin
 .globl lr_stub_llvm_log_f64_end
 lr_stub_llvm_log_f64_begin:
