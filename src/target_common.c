@@ -22,6 +22,34 @@ bool lr_target_module_defines_symbol(lr_module_t *mod, const char *name) {
     return false;
 }
 
+/* Several declarations may share a name, so prefer the definition whose
+   signature matches the call. */
+lr_func_t *lr_target_find_call_target(lr_module_t *mod, const lr_inst_t *call,
+                                      const char *name) {
+    lr_func_t *best = NULL;
+    int best_score = -1;
+    if (!mod || !name)
+        return NULL;
+    for (lr_func_t *f = mod->first_func; f; f = f->next) {
+        int score = 0;
+        if (!f->name || strcmp(f->name, name) != 0)
+            continue;
+        if (!lr_call_matches_func(call, f))
+            continue;
+        if (f->first_block)
+            score += 4;
+        if (f->uses_llvm_abi)
+            score += 2;
+        if (!f->is_decl)
+            score += 1;
+        if (!best || score > best_score) {
+            best = f;
+            best_score = score;
+        }
+    }
+    return best;
+}
+
 int32_t lr_target_lookup_static_alloca_offset(const int32_t *offsets,
                                               uint32_t num_offsets,
                                               uint32_t vreg) {

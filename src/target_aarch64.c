@@ -472,32 +472,6 @@ static void emit_store_slot(a64_compile_ctx_t *ctx, uint32_t vreg, uint8_t reg) 
     set_cached_reg_vreg_a64(ctx, reg, vreg);
 }
 
-static lr_func_t *find_module_function_for_call(a64_compile_ctx_t *cc,
-                                                const char *name) {
-    lr_func_t *best = NULL;
-    int best_score = -1;
-    if (!cc || !cc->mod || !name)
-        return NULL;
-    for (lr_func_t *f = cc->mod->first_func; f; f = f->next) {
-        int score = 0;
-        if (!f->name || strcmp(f->name, name) != 0)
-            continue;
-        if (!lr_call_matches_func(cc->current_inst, f))
-            continue;
-        if (f->first_block)
-            score += 4;
-        if (f->uses_llvm_abi)
-            score += 2;
-        if (!f->is_decl)
-            score += 1;
-        if (!best || score > best_score) {
-            best = f;
-            best_score = score;
-        }
-    }
-    return best;
-}
-
 static void attach_obj_symbol_meta_cache(a64_compile_ctx_t *ctx) {
     if (!ctx || !ctx->obj_ctx)
         return;
@@ -534,7 +508,7 @@ static bool direct_call_uses_external_fp_abi(
             callee_func = NULL;
         }
         if (sym_name) {
-            lr_func_t *named_func = find_module_function_for_call(cc, sym_name);
+            lr_func_t *named_func = lr_target_find_call_target(cc->mod, cc->current_inst, sym_name);
             if (named_func && (!callee_func ||
                     (named_func->uses_llvm_abi && !callee_func->uses_llvm_abi) ||
                     (named_func->first_block && !callee_func->first_block))) {
@@ -568,7 +542,7 @@ static bool direct_call_uses_external_fp_abi(
         {
             if (!sym_name)
                 return call_external_abi;
-            callee_func = find_module_function_for_call(cc, sym_name);
+            callee_func = lr_target_find_call_target(cc->mod, cc->current_inst, sym_name);
             sym_defined = lr_target_module_defines_symbol(cc->mod, sym_name);
             if (callee_func) {
                 bool callee_vararg = callee_func->vararg || call_vararg;
