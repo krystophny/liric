@@ -978,6 +978,70 @@ lr_stub_llvm_cttz_i64_begin:
     ret
 lr_stub_llvm_cttz_i64_end:
 
+.globl lr_stub_llvm_ctlz_i8_begin
+.globl lr_stub_llvm_ctlz_i8_end
+lr_stub_llvm_ctlz_i8_begin:
+    movzx edi, dil
+    bsr eax, edi
+    jz .Lctlz_i8_zero
+    xor eax, 7
+    ret
+.Lctlz_i8_zero:
+    mov eax, 8
+    ret
+lr_stub_llvm_ctlz_i8_end:
+
+.globl lr_stub_llvm_ctlz_i16_begin
+.globl lr_stub_llvm_ctlz_i16_end
+lr_stub_llvm_ctlz_i16_begin:
+    movzx edi, di
+    bsr eax, edi
+    jz .Lctlz_i16_zero
+    xor eax, 15
+    ret
+.Lctlz_i16_zero:
+    mov eax, 16
+    ret
+lr_stub_llvm_ctlz_i16_end:
+
+.globl lr_stub_llvm_ctlz_i32_begin
+.globl lr_stub_llvm_ctlz_i32_end
+lr_stub_llvm_ctlz_i32_begin:
+    bsr eax, edi
+    jz .Lctlz_i32_zero
+    xor eax, 31
+    ret
+.Lctlz_i32_zero:
+    mov eax, 32
+    ret
+lr_stub_llvm_ctlz_i32_end:
+
+.globl lr_stub_llvm_ctlz_i64_begin
+.globl lr_stub_llvm_ctlz_i64_end
+lr_stub_llvm_ctlz_i64_begin:
+    bsr rax, rdi
+    jz .Lctlz_i64_zero
+    xor eax, 63
+    ret
+.Lctlz_i64_zero:
+    mov eax, 64
+    ret
+lr_stub_llvm_ctlz_i64_end:
+
+.globl lr_stub_llvm_objectsize_i32_begin
+.globl lr_stub_llvm_objectsize_i32_end
+lr_stub_llvm_objectsize_i32_begin:
+    mov eax, -1
+    ret
+lr_stub_llvm_objectsize_i32_end:
+
+.globl lr_stub_llvm_objectsize_i64_begin
+.globl lr_stub_llvm_objectsize_i64_end
+lr_stub_llvm_objectsize_i64_begin:
+    mov rax, -1
+    ret
+lr_stub_llvm_objectsize_i64_end:
+
 .globl lr_stub_llvm_fshl_i8_begin
 .globl lr_stub_llvm_fshl_i8_end
 lr_stub_llvm_fshl_i8_begin:

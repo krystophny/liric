@@ -4,8 +4,9 @@ endif()
 
 file(MAKE_DIRECTORY "${WORKDIR}")
 
-set(OBJ "${WORKDIR}/intrinsic_obj_powi_neg.o")
-set(EXE "${WORKDIR}/intrinsic_obj_powi_neg.out")
+get_filename_component(STEM "${INPUT}" NAME_WE)
+set(OBJ "${WORKDIR}/${STEM}.o")
+set(EXE "${WORKDIR}/${STEM}.out")
 file(REMOVE "${OBJ}" "${EXE}")
 
 execute_process(
@@ -40,6 +41,9 @@ if(NM_TOOL)
     )
     if(NOT nm_rc EQUAL 0)
         message(FATAL_ERROR "nm -u failed rc=${nm_rc}\nstdout:\n${nm_out}\nstderr:\n${nm_err}")
+    endif()
+    if(nm_out MATCHES "U[[:space:]]+llvm\\.")
+        message(FATAL_ERROR "LLVM intrinsic left as undefined symbol:\n${nm_out}")
     endif()
     if(nm_out MATCHES "([\\n]|^)[[:space:]]*U[[:space:]]+pow(f)?([\\n]|$)")
         message(FATAL_ERROR "powi intrinsic was remapped to libc pow/powf:\n${nm_out}")

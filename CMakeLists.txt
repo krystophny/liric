@@ -629,6 +629,17 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64
     )
 
     add_test(
+        NAME liric_cli_obj_bitcount_intrinsics_link
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:liric_bin>
+            -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/ll/intrinsic_obj_bitcount.ll
+            -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}/liric_cli_obj_bitcount_intrinsics_link
+            -DCC=${CMAKE_C_COMPILER}
+            -DNM=${CMAKE_NM}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_liric_cli_obj_link_run.cmake
+    )
+
+    add_test(
         NAME liric_cli_exe_intrinsic_math
         COMMAND ${CMAKE_COMMAND}
             -DCLI=$<TARGET_FILE:liric_bin>

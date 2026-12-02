@@ -157,6 +157,18 @@ extern const uint8_t lr_stub_llvm_cttz_i32_begin[];
 extern const uint8_t lr_stub_llvm_cttz_i32_end[];
 extern const uint8_t lr_stub_llvm_cttz_i64_begin[];
 extern const uint8_t lr_stub_llvm_cttz_i64_end[];
+extern const uint8_t lr_stub_llvm_ctlz_i8_begin[];
+extern const uint8_t lr_stub_llvm_ctlz_i8_end[];
+extern const uint8_t lr_stub_llvm_ctlz_i16_begin[];
+extern const uint8_t lr_stub_llvm_ctlz_i16_end[];
+extern const uint8_t lr_stub_llvm_ctlz_i32_begin[];
+extern const uint8_t lr_stub_llvm_ctlz_i32_end[];
+extern const uint8_t lr_stub_llvm_ctlz_i64_begin[];
+extern const uint8_t lr_stub_llvm_ctlz_i64_end[];
+extern const uint8_t lr_stub_llvm_objectsize_i32_begin[];
+extern const uint8_t lr_stub_llvm_objectsize_i32_end[];
+extern const uint8_t lr_stub_llvm_objectsize_i64_begin[];
+extern const uint8_t lr_stub_llvm_objectsize_i64_end[];
 extern const uint8_t lr_stub_llvm_fshl_i8_begin[];
 extern const uint8_t lr_stub_llvm_fshl_i8_end[];
 extern const uint8_t lr_stub_llvm_fshl_i16_begin[];
@@ -290,6 +302,12 @@ static const lr_platform_intrinsic_desc_t g_intrinsics[] = {
     { "llvm.cttz.i16", LR_STUB_BLOB(lr_stub_llvm_cttz_i16_begin, lr_stub_llvm_cttz_i16_end) },
     { "llvm.cttz.i32", LR_STUB_BLOB(lr_stub_llvm_cttz_i32_begin, lr_stub_llvm_cttz_i32_end) },
     { "llvm.cttz.i64", LR_STUB_BLOB(lr_stub_llvm_cttz_i64_begin, lr_stub_llvm_cttz_i64_end) },
+    { "llvm.ctlz.i8", LR_STUB_BLOB(lr_stub_llvm_ctlz_i8_begin, lr_stub_llvm_ctlz_i8_end) },
+    { "llvm.ctlz.i16", LR_STUB_BLOB(lr_stub_llvm_ctlz_i16_begin, lr_stub_llvm_ctlz_i16_end) },
+    { "llvm.ctlz.i32", LR_STUB_BLOB(lr_stub_llvm_ctlz_i32_begin, lr_stub_llvm_ctlz_i32_end) },
+    { "llvm.ctlz.i64", LR_STUB_BLOB(lr_stub_llvm_ctlz_i64_begin, lr_stub_llvm_ctlz_i64_end) },
+    { "llvm.objectsize.i32", LR_STUB_BLOB(lr_stub_llvm_objectsize_i32_begin, lr_stub_llvm_objectsize_i32_end) },
+    { "llvm.objectsize.i64", LR_STUB_BLOB(lr_stub_llvm_objectsize_i64_begin, lr_stub_llvm_objectsize_i64_end) },
     { "llvm.fshl.i8", LR_STUB_BLOB(lr_stub_llvm_fshl_i8_begin, lr_stub_llvm_fshl_i8_end) },
     { "llvm.fshl.i16", LR_STUB_BLOB(lr_stub_llvm_fshl_i16_begin, lr_stub_llvm_fshl_i16_end) },
     { "llvm.fshl.i32", LR_STUB_BLOB(lr_stub_llvm_fshl_i32_begin, lr_stub_llvm_fshl_i32_end) },
@@ -320,10 +338,27 @@ static const char *normalize_intrinsic_name(const char *name) {
     return name;
 }
 
+/* Overloads that differ only in the pointer-type suffix share one stub. */
+static const char *blob_family_name(const char *name) {
+    static const struct { const char *prefix; const char *canonical; } families[] = {
+        { "llvm.lifetime.start.", "llvm.lifetime.start.p0" },
+        { "llvm.lifetime.end.", "llvm.lifetime.end.p0" },
+        { "llvm.objectsize.i32.", "llvm.objectsize.i32" },
+        { "llvm.objectsize.i64.", "llvm.objectsize.i64" },
+    };
+    size_t i;
+    for (i = 0; i < sizeof(families) / sizeof(families[0]); i++) {
+        if (strncmp(name, families[i].prefix, strlen(families[i].prefix)) == 0)
+            return families[i].canonical;
+    }
+    return name;
+}
+
 static const lr_platform_intrinsic_desc_t *lookup_intrinsic(const char *name) {
     size_t i;
     if (!name || !name[0])
         return NULL;
+    name = blob_family_name(name);
     for (i = 0; i < sizeof(g_intrinsics) / sizeof(g_intrinsics[0]); i++) {
         if (strcmp(g_intrinsics[i].name, name) == 0)
             return &g_intrinsics[i];
@@ -943,6 +978,22 @@ static const lr_platform_intrinsic_desc_t g_riscv64_intrinsics[] = {
     { "llvm.is.fpclass.f64", LR_RV_BLOB(llvm_is_fpclass_f64) },
     { "llvm.exp10.f32", LR_RV_BLOB(llvm_exp10_f32) },
     { "llvm.exp10.f64", LR_RV_BLOB(llvm_exp10_f64) },
+    { "llvm.ctpop.i8", LR_RV_BLOB(llvm_ctpop_i8) },
+    { "llvm.ctpop.i16", LR_RV_BLOB(llvm_ctpop_i16) },
+    { "llvm.ctpop.i32", LR_RV_BLOB(llvm_ctpop_i32) },
+    { "llvm.ctpop.i64", LR_RV_BLOB(llvm_ctpop_i64) },
+    { "llvm.ctlz.i8", LR_RV_BLOB(llvm_ctlz_i8) },
+    { "llvm.ctlz.i16", LR_RV_BLOB(llvm_ctlz_i16) },
+    { "llvm.ctlz.i32", LR_RV_BLOB(llvm_ctlz_i32) },
+    { "llvm.ctlz.i64", LR_RV_BLOB(llvm_ctlz_i64) },
+    { "llvm.cttz.i8", LR_RV_BLOB(llvm_cttz_i8) },
+    { "llvm.cttz.i16", LR_RV_BLOB(llvm_cttz_i16) },
+    { "llvm.cttz.i32", LR_RV_BLOB(llvm_cttz_i32) },
+    { "llvm.cttz.i64", LR_RV_BLOB(llvm_cttz_i64) },
+    { "llvm.objectsize.i32", LR_RV_BLOB(llvm_objectsize_i32) },
+    { "llvm.objectsize.i64", LR_RV_BLOB(llvm_objectsize_i64) },
+    { "llvm.lifetime.start.p0", LR_RV_BLOB(llvm_lifetime_start) },
+    { "llvm.lifetime.end.p0", LR_RV_BLOB(llvm_lifetime_end) },
 };
 
 static const lr_platform_intrinsic_desc_t *
@@ -952,6 +1003,7 @@ lookup_intrinsic_in_table(const char *name,
     size_t i;
     if (!name || !name[0])
         return NULL;
+    name = blob_family_name(name);
     for (i = 0; i < count; i++) {
         if (strcmp(table[i].name, name) == 0)
             return &table[i];
