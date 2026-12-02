@@ -1344,8 +1344,8 @@ void lr_obj_add_reloc(lr_objfile_ctx_t *oc, uint32_t offset,
     oc->relocs[i].type = type;
 }
 
-void lr_obj_add_data_reloc(lr_objfile_ctx_t *oc, uint32_t offset,
-                            uint32_t symbol_idx, uint8_t type) {
+static void lr_obj_add_data_reloc(lr_objfile_ctx_t *oc, uint32_t offset,
+                                   uint32_t symbol_idx, uint8_t type) {
     if (oc->num_data_relocs == oc->data_reloc_cap) {
         uint32_t new_cap = oc->data_reloc_cap == 0
             ? OBJ_INITIAL_RELOC_CAP

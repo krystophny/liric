@@ -1302,8 +1302,8 @@ int lr_jit_set_runtime_bc_borrowed(lr_jit_t *j, const uint8_t *bc_data,
     return 0;
 }
 
-int lr_jit_ensure_runtime_bc_loaded(lr_jit_t *j, lr_module_t *m,
-                                    char *err, size_t err_len) {
+static int lr_jit_ensure_runtime_bc_loaded(lr_jit_t *j, lr_module_t *m,
+                                           char *err, size_t err_len) {
     char rt_err[256] = {0};
     lr_module_t *rt = NULL;
     if (err && err_len > 0)

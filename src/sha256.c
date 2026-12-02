@@ -2,6 +2,15 @@
 #include "sha256.h"
 #include <string.h>
 
+#define LR_SHA256_BLOCK_LEN 64
+
+typedef struct {
+    uint32_t state[8];
+    uint8_t buf[LR_SHA256_BLOCK_LEN];
+    uint64_t total;
+    size_t buflen;
+} lr_sha256_ctx_t;
+
 static const uint32_t K[64] = {
     0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
     0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
@@ -65,7 +74,7 @@ static void compress(uint32_t state[8], const uint8_t block[64]) {
     state[4] += e; state[5] += f; state[6] += g; state[7] += h;
 }
 
-void lr_sha256_init(lr_sha256_ctx_t *ctx) {
+static void lr_sha256_init(lr_sha256_ctx_t *ctx) {
     ctx->state[0] = 0x6a09e667u;
     ctx->state[1] = 0xbb67ae85u;
     ctx->state[2] = 0x3c6ef372u;
@@ -78,7 +87,7 @@ void lr_sha256_init(lr_sha256_ctx_t *ctx) {
     ctx->buflen = 0;
 }
 
-void lr_sha256_update(lr_sha256_ctx_t *ctx, const void *data, size_t len) {
+static void lr_sha256_update(lr_sha256_ctx_t *ctx, const void *data, size_t len) {
     const uint8_t *src = (const uint8_t *)data;
     ctx->total += len;
     if (ctx->buflen > 0) {
@@ -105,7 +114,7 @@ void lr_sha256_update(lr_sha256_ctx_t *ctx, const void *data, size_t len) {
     }
 }
 
-void lr_sha256_final(lr_sha256_ctx_t *ctx, uint8_t digest[LR_SHA256_DIGEST_LEN]) {
+static void lr_sha256_final(lr_sha256_ctx_t *ctx, uint8_t digest[LR_SHA256_DIGEST_LEN]) {
     uint64_t bits = ctx->total * 8;
     uint8_t pad = (uint8_t)(1u + (size_t)(119 - ctx->buflen) % 64);
     uint8_t zeros[72];
