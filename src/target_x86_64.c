@@ -3235,7 +3235,9 @@ static int x86_64_compile_end(void *compile_ctx, size_t *out_len) {
         else if (target < cc->num_block_offsets &&
                  cc->block_entry_offsets[target] != SIZE_MAX)
             target_off = cc->block_entry_offsets[target];
-        if (target_off != SIZE_MAX && fix_pos + 4 <= cc->buflen) {
+        if (target_off == SIZE_MAX)
+            return -1;
+        if (fix_pos + 4 <= cc->buflen) {
             int32_t rel = (int32_t)((int64_t)target_off -
                                     (int64_t)(fix_pos + 4));
             cc->buf[fix_pos + 0] = (uint8_t)(rel);

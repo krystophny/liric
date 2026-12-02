@@ -2666,6 +2666,25 @@ static int aarch64_compile_emit(void *compile_ctx,
     return 0;
 }
 
+/* Patches a b (kind 0) or b.cond fixup to branch to target_off.  Fails
+   when the displacement does not fit the instruction. */
+static int a64_patch_branch_fixup(a64_compile_ctx_t *cc, const a64_fixup_t *fx,
+                                  size_t target_off) {
+    int64_t imm = ((int64_t)target_off - (int64_t)fx->insn_pos) / 4;
+    uint32_t insn;
+    if (fx->kind == 0) {
+        if (imm < -(1LL << 25) || imm >= (1LL << 25))
+            return -1;
+        insn = 0x14000000u | ((uint32_t)imm & 0x03FFFFFFu);
+    } else {
+        if (imm < -(1LL << 18) || imm >= (1LL << 18))
+            return -1;
+        insn = 0x54000000u | (((uint32_t)imm & 0x7FFFFu) << 5) | (fx->cond & 0xF);
+    }
+    patch_u32(cc->buf, cc->buflen, fx->insn_pos, insn);
+    return 0;
+}
+
 static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
     a64_direct_ctx_t *ctx = (a64_direct_ctx_t *)compile_ctx;
     a64_compile_ctx_t *cc;
@@ -2715,22 +2734,8 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
             emit_jmp_a64(cc, target);
             cc->fixups[cc->num_fixups - 1].source = UINT32_MAX;
             /* Patch original branch to jump to stub instead */
-            {
-                int64_t stub_imm = ((int64_t)stub_pos -
-                                    (int64_t)cc->fixups[fi].insn_pos) / 4;
-                if (cc->fixups[fi].kind == 0) {
-                    uint32_t insn = 0x14000000u
-                                  | ((uint32_t)stub_imm & 0x03FFFFFFu);
-                    patch_u32(cc->buf, cc->buflen,
-                              cc->fixups[fi].insn_pos, insn);
-                } else {
-                    uint32_t insn = 0x54000000u
-                                  | (((uint32_t)stub_imm & 0x7FFFFu) << 5)
-                                  | (cc->fixups[fi].cond & 0xF);
-                    patch_u32(cc->buf, cc->buflen,
-                              cc->fixups[fi].insn_pos, insn);
-                }
-            }
+            if (a64_patch_branch_fixup(cc, &cc->fixups[fi], stub_pos) != 0)
+                return -1;
             cc->fixups[fi].target = UINT32_MAX;
         }
     }
@@ -2750,26 +2755,9 @@ static int aarch64_compile_end(void *compile_ctx, size_t *out_len) {
             else if (off != SIZE_MAX)
                 target_off = off;
         }
-        if (target_off == SIZE_MAX)
-            continue;
-
-        int64_t target_pos = (int64_t)target_off;
-        int64_t here = (int64_t)cc->fixups[i].insn_pos;
-        int64_t imm = (target_pos - here) / 4;
-
-        if (cc->fixups[i].kind == 0) {
-            if (imm >= -(1LL << 25) && imm < (1LL << 25)) {
-                uint32_t insn = 0x14000000u | ((uint32_t)imm & 0x03FFFFFFu);
-                patch_u32(cc->buf, cc->buflen, cc->fixups[i].insn_pos, insn);
-            }
-        } else {
-            if (imm >= -(1LL << 18) && imm < (1LL << 18)) {
-                uint32_t insn = 0x54000000u
-                              | (((uint32_t)imm & 0x7FFFFu) << 5)
-                              | (cc->fixups[i].cond & 0xF);
-                patch_u32(cc->buf, cc->buflen, cc->fixups[i].insn_pos, insn);
-            }
-        }
+        if (target_off == SIZE_MAX ||
+            a64_patch_branch_fixup(cc, &cc->fixups[i], target_off) != 0)
+            return -1;
     }
 
     patch_prologue_stack_adjust(cc, ctx->prologue_patch_pos,
