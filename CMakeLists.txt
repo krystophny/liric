@@ -756,6 +756,20 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         )
 
         add_test(
+            NAME liric_cli_exe_riscv64gc_qemu_nested_calls
+            COMMAND ${CMAKE_COMMAND}
+                -DCLI=$<TARGET_FILE:liric_bin>
+                -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/ll/riscv_nested_calls_42.ll
+                -DWORKDIR=${LIRIC_CTEST_WORK_ROOT}/liric_cli_exe_riscv64gc_qemu_nested_calls
+                -DTARGET=riscv64gc
+                -DQEMU=${QEMU_RISCV64_EXE}
+                -DEXPECT_RC=42
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_liric_cli_riscv_qemu_run.cmake
+        )
+        # A lost return address loops forever.
+        set_tests_properties(liric_cli_exe_riscv64gc_qemu_nested_calls PROPERTIES TIMEOUT 30)
+
+        add_test(
             NAME liric_cli_exe_riscv64gc_qemu_intrinsic_math
             COMMAND ${CMAKE_COMMAND}
                 -DCLI=$<TARGET_FILE:liric_bin>
