@@ -129,31 +129,6 @@ static int obj_compile_function(lr_obj_build_result_t *out,
 #if !defined(__linux__) && !defined(_WIN32)
 #define MACHO_ARM64_EXEC_IMAGE_BASE 0x100000000ULL
 
-static uint32_t read_u32_le(const uint8_t *buf, uint32_t off) {
-    return (uint32_t)buf[off] |
-           ((uint32_t)buf[off + 1] << 8) |
-           ((uint32_t)buf[off + 2] << 16) |
-           ((uint32_t)buf[off + 3] << 24);
-}
-
-static int write_u32_le(uint8_t *buf, size_t buflen, uint32_t off, uint32_t v) {
-    if ((size_t)off + 4 > buflen)
-        return -1;
-    buf[off + 0] = (uint8_t)(v & 0xffu);
-    buf[off + 1] = (uint8_t)((v >> 8) & 0xffu);
-    buf[off + 2] = (uint8_t)((v >> 16) & 0xffu);
-    buf[off + 3] = (uint8_t)((v >> 24) & 0xffu);
-    return 0;
-}
-
-static int write_u64_le(uint8_t *buf, size_t buflen, uint32_t off, uint64_t v) {
-    if ((size_t)off + 8 > buflen)
-        return -1;
-    for (int i = 0; i < 8; i++)
-        buf[off + i] = (uint8_t)(v >> (i * 8));
-    return 0;
-}
-
 static int patch_aarch64_page21_exec(uint8_t *buf, size_t buflen, uint32_t off,
                                      uint64_t place_addr, uint64_t target_addr) {
     if ((size_t)off + 4 > buflen)

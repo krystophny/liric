@@ -8,13 +8,29 @@
 
 unsigned lr_dump_flags_current = 0;
 
-static uint32_t symbol_hash(const char *name) {
+uint32_t lr_symbol_hash(const char *name) {
     uint32_t h = 2166136261u;
     while (*name) {
         h ^= (uint8_t)*name++;
         h *= 16777619u;
     }
     return h;
+}
+
+bool lr_opcode_has_dest(lr_opcode_t op, lr_type_t *type) {
+    switch (op) {
+    case LR_OP_RET:
+    case LR_OP_RET_VOID:
+    case LR_OP_BR:
+    case LR_OP_CONDBR:
+    case LR_OP_UNREACHABLE:
+    case LR_OP_STORE:
+        return false;
+    case LR_OP_CALL:
+        return type && type->kind != LR_TYPE_VOID;
+    default:
+        return true;
+    }
 }
 
 static int symbol_index_rebuild(lr_module_t *m, uint32_t min_symbols) {
@@ -1009,7 +1025,7 @@ lr_operand_t lr_op_null(lr_type_t *type) {
 }
 
 uint32_t lr_module_intern_symbol(lr_module_t *m, const char *name) {
-    uint32_t hash = symbol_hash(name);
+    uint32_t hash = lr_symbol_hash(name);
     uint32_t slot;
 
     if (m->symbol_index_cap == 0) {
@@ -1073,7 +1089,7 @@ static uint32_t lr_module_find_symbol_id(const lr_module_t *m, const char *name)
     if (!m || !name || !name[0] || m->symbol_index_cap == 0)
         return UINT32_MAX;
 
-    hash = symbol_hash(name);
+    hash = lr_symbol_hash(name);
     slot = hash & (m->symbol_index_cap - 1u);
     for (;;) {
         uint32_t idx = m->symbol_index[slot];

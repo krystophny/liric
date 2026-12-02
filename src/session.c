@@ -285,22 +285,6 @@ static bool is_terminator(lr_opcode_t op) {
     }
 }
 
-static bool opcode_has_dest(lr_opcode_t op, lr_type_t *type) {
-    switch (op) {
-    case LR_OP_RET:
-    case LR_OP_RET_VOID:
-    case LR_OP_BR:
-    case LR_OP_CONDBR:
-    case LR_OP_UNREACHABLE:
-    case LR_OP_STORE:
-        return false;
-    case LR_OP_CALL:
-        return type && type->kind != LR_TYPE_VOID;
-    default:
-        return true;
-    }
-}
-
 static void null_derived_mark(struct lr_session *s, uint32_t vreg) {
     if (vreg == 0 || vreg == UINT32_MAX)
         return;
@@ -2974,7 +2958,7 @@ uint32_t lr_session_emit(struct lr_session *s, const void *inst_ptr,
         return 0;
     }
 
-    if (opcode_has_dest(inst->op, itype)) {
+    if (lr_opcode_has_dest(inst->op, itype)) {
         dest = inst->dest;
         if (dest == 0) {
             dest = lr_vreg_new(s->cur_func);

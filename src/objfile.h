@@ -167,4 +167,29 @@ static inline size_t obj_align_up(size_t val, size_t alignment) {
     return (val + alignment - 1) & ~(alignment - 1);
 }
 
+static inline uint32_t read_u32_le(const uint8_t *buf, uint32_t off) {
+    return (uint32_t)buf[off] |
+           ((uint32_t)buf[off + 1] << 8) |
+           ((uint32_t)buf[off + 2] << 16) |
+           ((uint32_t)buf[off + 3] << 24);
+}
+
+static inline int write_u32_le(uint8_t *buf, size_t buflen, uint32_t off, uint32_t v) {
+    if ((size_t)off + 4 > buflen)
+        return -1;
+    buf[off + 0] = (uint8_t)(v & 0xffu);
+    buf[off + 1] = (uint8_t)((v >> 8) & 0xffu);
+    buf[off + 2] = (uint8_t)((v >> 16) & 0xffu);
+    buf[off + 3] = (uint8_t)((v >> 24) & 0xffu);
+    return 0;
+}
+
+static inline int write_u64_le(uint8_t *buf, size_t buflen, uint32_t off, uint64_t v) {
+    if ((size_t)off + 8 > buflen)
+        return -1;
+    for (int i = 0; i < 8; i++)
+        buf[off + i] = (uint8_t)(v >> (i * 8));
+    return 0;
+}
+
 #endif

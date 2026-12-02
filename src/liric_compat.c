@@ -127,45 +127,6 @@ static int compat_policy_from_env(lr_session_mode_t *out_mode) {
     return -1;
 }
 
-static int read_file_bytes(const char *path, uint8_t **out_data, size_t *out_len) {
-    FILE *f = NULL;
-    long len = 0;
-    uint8_t *buf = NULL;
-    size_t nread = 0;
-    if (!path || !path[0] || !out_data || !out_len)
-        return -1;
-    f = fopen(path, "rb");
-    if (!f)
-        return -1;
-    if (fseek(f, 0, SEEK_END) != 0) {
-        fclose(f);
-        return -1;
-    }
-    len = ftell(f);
-    if (len <= 0) {
-        fclose(f);
-        return -1;
-    }
-    if (fseek(f, 0, SEEK_SET) != 0) {
-        fclose(f);
-        return -1;
-    }
-    buf = (uint8_t *)malloc((size_t)len);
-    if (!buf) {
-        fclose(f);
-        return -1;
-    }
-    nread = fread(buf, 1, (size_t)len, f);
-    fclose(f);
-    if (nread != (size_t)len) {
-        free(buf);
-        return -1;
-    }
-    *out_data = buf;
-    *out_len = nread;
-    return 0;
-}
-
 static int read_file_bytes_allow_empty(const char *path, uint8_t **out_data,
                                        size_t *out_len) {
     FILE *f = NULL;
@@ -2550,7 +2511,7 @@ static int compat_build_runtime_bc(uint8_t **out_data, size_t *out_len) {
         }
     }
 
-    if (read_file_bytes(tmp_bc, &wrapped, &wrapped_len) != 0) {
+    if (lr_platform_read_file(tmp_bc, &wrapped, &wrapped_len) != 0) {
         unlink(tmp_bc);
         free(tmp_bc);
         return -1;
@@ -2596,7 +2557,7 @@ static int compat_try_attach_runtime_bc(lr_session_t *session) {
     /* Explicit env-var override takes priority over embedded BC so that
        users (and test harnesses) can swap in a different runtime. */
     if (runtime_bc && runtime_bc[0]) {
-        if (read_file_bytes(runtime_bc, &bc_data, &bc_len) != 0)
+        if (lr_platform_read_file(runtime_bc, &bc_data, &bc_len) != 0)
             return -1;
         if (compat_extract_raw_bitcode(bc_data, bc_len, &raw_bc, &raw_len) != 0) {
             free(bc_data);
@@ -2649,7 +2610,7 @@ static int compat_try_attach_runtime_archive(lr_session_t *session) {
     if (!session)
         return -1;
     if (runtime_archive && runtime_archive[0]) {
-        if (read_file_bytes(runtime_archive, &archive_data, &archive_len) != 0)
+        if (lr_platform_read_file(runtime_archive, &archive_data, &archive_len) != 0)
             return -1;
         if (lr_session_set_runtime_archive(session, archive_data, archive_len,
                                            &rt_err) != 0) {

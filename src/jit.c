@@ -137,15 +137,6 @@ static const lr_mat_cache_entry_t *materialize_cache_lookup(const lr_target_t *t
                                                             size_t func_sig_len,
                                                             bool update_stats);
 
-static uint32_t symbol_hash(const char *name) {
-    uint32_t h = 2166136261u;
-    while (*name) {
-        h ^= (uint8_t)*name++;
-        h *= 16777619u;
-    }
-    return h;
-}
-
 static char *lr_builtin_lcompilers_snprintf(const char *format, ...) {
     va_list args;
     va_list args_copy;
@@ -574,7 +565,7 @@ static int sig_serialize_module(lr_sig_buf_t *sb, const lr_module_t *m) {
     for (uint32_t i = 0; i < m->num_symbols; i++) {
         const char *sym_name = (m->symbol_names && i < m->num_symbols) ? m->symbol_names[i] : NULL;
         uint32_t sym_hash = m->symbol_hashes ? m->symbol_hashes[i]
-                                             : (sym_name ? symbol_hash(sym_name) : 0u);
+                                             : (sym_name ? lr_symbol_hash(sym_name) : 0u);
         if (sig_buf_u32(sb, sym_hash) != 0)
             return -1;
         if (sig_buf_str(sb, sym_name) != 0)
@@ -1041,7 +1032,7 @@ static lr_lazy_func_entry_t *upsert_lazy_func_entry(lr_jit_t *j, lr_module_t *m,
     if (!j || !f || !f->name || !f->name[0] || !m)
         return NULL;
 
-    uint32_t hash = symbol_hash(f->name);
+    uint32_t hash = lr_symbol_hash(f->name);
     lr_lazy_func_entry_t *existing = find_lazy_func_entry(j, f->name, hash);
     if (existing) {
         existing->module = m;
@@ -1161,7 +1152,7 @@ static bool symbol_should_preserve_host_binding(lr_jit_t *j, const char *name,
 void lr_jit_add_symbol(lr_jit_t *j, const char *name, void *addr) {
     if (!j || !name || !name[0])
         return;
-    uint32_t hash = symbol_hash(name);
+    uint32_t hash = lr_symbol_hash(name);
     lr_sym_entry_t *existing = find_symbol_entry(j, name, hash);
     if (existing) {
         if (symbol_should_preserve_host_binding(j, name, existing->addr))
@@ -1435,7 +1426,7 @@ static void *lookup_symbol_hashed_alias(lr_jit_t *j, const char *name,
         return NULL;
     if (strcmp(name, alias_name) == 0)
         return NULL;
-    addr = lookup_symbol_hashed_exact(j, alias_name, symbol_hash(alias_name));
+    addr = lookup_symbol_hashed_exact(j, alias_name, lr_symbol_hash(alias_name));
     if (addr)
         lr_jit_add_symbol(j, name, addr);
     return addr;
@@ -1574,7 +1565,7 @@ static void *lookup_defined_symbol_hashed_alias(lr_jit_t *j, const char *name,
         return NULL;
     if (strcmp(name, alias_name) == 0)
         return NULL;
-    addr = lookup_defined_symbol_hashed_exact(j, alias_name, symbol_hash(alias_name));
+    addr = lookup_defined_symbol_hashed_exact(j, alias_name, lr_symbol_hash(alias_name));
     if (addr)
         lr_jit_add_symbol(j, name, addr);
     return addr;
@@ -1583,14 +1574,14 @@ static void *lookup_defined_symbol_hashed_alias(lr_jit_t *j, const char *name,
 static void *lookup_symbol(lr_jit_t *j, const char *name) {
     if (!j || !name || !name[0])
         return NULL;
-    return lookup_symbol_hashed(j, name, symbol_hash(name));
+    return lookup_symbol_hashed(j, name, lr_symbol_hash(name));
 }
 
 static void *lookup_symbol_materializing_lazy(lr_jit_t *j, const char *name) {
     if (!j || !name || !name[0])
         return NULL;
 
-    uint32_t hash = symbol_hash(name);
+    uint32_t hash = lr_symbol_hash(name);
     lr_lazy_func_entry_t *lazy = find_lazy_func_entry(j, name, hash);
     if (lazy) {
         if (lazy->state == LR_LAZY_FUNC_COMPILING)
@@ -1633,7 +1624,7 @@ int lr_jit_materialize_globals(lr_jit_t *j, lr_module_t *m) {
         if (!g->name || !g->name[0] || g->tls_mode)
             continue;
         if (g->is_external) {
-            uint32_t hash = symbol_hash(g->name);
+            uint32_t hash = lr_symbol_hash(g->name);
             if (find_symbol_entry(j, g->name, hash))
                 continue;
             if (lookup_symbol(j, g->name))
@@ -1643,7 +1634,7 @@ int lr_jit_materialize_globals(lr_jit_t *j, lr_module_t *m) {
                definition when the symbol becomes available. */
             continue;
         } else {
-            uint32_t hash = symbol_hash(g->name);
+            uint32_t hash = lr_symbol_hash(g->name);
             if (find_symbol_entry(j, g->name, hash))
                 continue;
         }
@@ -1717,7 +1708,7 @@ static int jit_build_module_symbol_cache(lr_objfile_ctx_t *oc, lr_module_t *m) {
         int score = 0;
         if (!f->name || !f->name[0])
             continue;
-        uint32_t hash = symbol_hash(f->name);
+        uint32_t hash = lr_symbol_hash(f->name);
         uint32_t sym_id = module_symbol_id(m, f->name, hash);
         if (sym_id == UINT32_MAX)
             return -1;
@@ -1746,7 +1737,7 @@ static int jit_build_module_symbol_cache(lr_objfile_ctx_t *oc, lr_module_t *m) {
     for (lr_global_t *g = m->first_global; g; g = g->next) {
         if (!g->name || !g->name[0] || g->is_external)
             continue;
-        uint32_t hash = symbol_hash(g->name);
+        uint32_t hash = lr_symbol_hash(g->name);
         uint32_t sym_id = module_symbol_id(m, g->name, hash);
         if (sym_id == UINT32_MAX)
             return -1;
@@ -2278,7 +2269,7 @@ static uint32_t materialize_prefetch_maybe_add_target(lr_jit_t *j,
     if (!j || !root_module || !sym_name || !sym_name[0] || !tasks || count >= task_cap)
         return count;
 
-    uint32_t hash = symbol_hash(sym_name);
+    uint32_t hash = lr_symbol_hash(sym_name);
     lr_lazy_func_entry_t *entry = find_lazy_func_entry(j, sym_name, hash);
     if (!entry || entry->state != LR_LAZY_FUNC_PENDING)
         return count;
@@ -2563,7 +2554,7 @@ static int register_lazy_module_functions(lr_jit_t *j, lr_module_t *m,
         if (!upsert_lazy_func_entry(j, m, f, module_sig, module_sig_len,
                                     func_sig, func_sig_len))
             return -1;
-        uint32_t hash = symbol_hash(f->name);
+        uint32_t hash = lr_symbol_hash(f->name);
         if (!find_symbol_entry(j, f->name, hash))
             miss_cache_add(j, f->name, hash);
     }
@@ -2713,7 +2704,7 @@ static int materialize_lazy_function(lr_jit_t *j, lr_lazy_func_entry_t *entry) {
             goto done;
         }
 
-        uint32_t missing_hash = symbol_hash(missing_symbol);
+        uint32_t missing_hash = lr_symbol_hash(missing_symbol);
         lr_lazy_func_entry_t *dep = find_lazy_func_entry(j, missing_symbol, missing_hash);
         if (!dep || dep->state == LR_LAZY_FUNC_READY) {
             fprintf(stderr, "unresolved symbol: %s\n", missing_symbol);
@@ -2857,7 +2848,7 @@ int lr_jit_add_module(lr_jit_t *j, lr_module_t *m) {
         for (uint32_t i = 0; i < nfuncs; i++) {
             const char *name = funcs[i]->name;
             if (name && name[0]) {
-                uint32_t hash = symbol_hash(name);
+                uint32_t hash = lr_symbol_hash(name);
                 if (!find_symbol_entry(j, name, hash))
                     if (!miss_cache_contains(j, name, hash))
                         miss_cache_add(j, name, hash);
@@ -2988,7 +2979,7 @@ void *lr_jit_get_symbol(lr_jit_t *j, const char *name) {
         memcpy(&get_address, &runtime, sizeof(get_address));
         return get_address(control);
     }
-    uint32_t hash = symbol_hash(name);
+    uint32_t hash = lr_symbol_hash(name);
     void *addr = lookup_symbol_hashed(j, name, hash);
     if (addr)
         return addr;
@@ -3014,7 +3005,7 @@ void *lr_jit_get_defined_function(lr_jit_t *j, const char *name) {
     if (!j || !name || !name[0])
         return NULL;
 
-    hash = symbol_hash(name);
+    hash = lr_symbol_hash(name);
     addr = lookup_defined_symbol_hashed_exact(j, name, hash);
     if (addr)
         return addr;

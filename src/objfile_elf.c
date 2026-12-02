@@ -97,37 +97,12 @@
 #define ELF64_ST_INFO(bind, type) (((bind) << 4) | ((type) & 0xF))
 #define ELF64_R_INFO(sym, type) (((uint64_t)(sym) << 32) | (uint32_t)(type))
 
-static int write_u32_le(uint8_t *buf, size_t buflen, uint32_t off, uint32_t value) {
-    if ((size_t)off + 4 > buflen)
-        return -1;
-    buf[off] = (uint8_t)value;
-    buf[off + 1] = (uint8_t)(value >> 8);
-    buf[off + 2] = (uint8_t)(value >> 16);
-    buf[off + 3] = (uint8_t)(value >> 24);
-    return 0;
-}
-
-static int write_u64_le(uint8_t *buf, size_t buflen, uint32_t off, uint64_t value) {
-    if ((size_t)off + 8 > buflen)
-        return -1;
-    for (int i = 0; i < 8; i++)
-        buf[off + i] = (uint8_t)(value >> (i * 8));
-    return 0;
-}
-
 static int patch_rel32_vaddr(uint8_t *buf, size_t buflen, uint32_t off,
                              uint64_t place_vaddr, uint64_t target_vaddr) {
     int64_t disp = (int64_t)target_vaddr - (int64_t)(place_vaddr + 4u);
     if (disp < INT32_MIN || disp > INT32_MAX)
         return -1;
     return write_u32_le(buf, buflen, off, (uint32_t)(int32_t)disp);
-}
-
-static uint32_t read_u32_le(const uint8_t *buf, uint32_t off) {
-    return (uint32_t)buf[off]
-         | ((uint32_t)buf[off + 1] << 8)
-         | ((uint32_t)buf[off + 2] << 16)
-         | ((uint32_t)buf[off + 3] << 24);
 }
 
 static uint64_t read_u64_le(const uint8_t *buf, uint32_t off) {

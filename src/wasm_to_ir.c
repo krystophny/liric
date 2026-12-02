@@ -1011,22 +1011,6 @@ static lr_operand_desc_t map_operand_to_session(const lr_operand_t *src_op,
     return out;
 }
 
-static bool opcode_has_dest(lr_opcode_t op, lr_type_t *type) {
-    switch (op) {
-    case LR_OP_RET:
-    case LR_OP_RET_VOID:
-    case LR_OP_BR:
-    case LR_OP_CONDBR:
-    case LR_OP_UNREACHABLE:
-    case LR_OP_STORE:
-        return false;
-    case LR_OP_CALL:
-        return type && type->kind != LR_TYPE_VOID;
-    default:
-        return true;
-    }
-}
-
 static int replay_function_to_session(const lr_module_t *src_mod,
                                       const lr_func_t *src_func,
                                       lr_session_t *session,
@@ -1129,7 +1113,7 @@ static int replay_function_to_session(const lr_module_t *src_mod,
                     *err = emit_err;
                 return -1;
             }
-            if (opcode_has_dest(desc.op, desc.type) &&
+            if (lr_opcode_has_dest(desc.op, desc.type) &&
                 desc.dest != 0 &&
                 emit_dest != desc.dest) {
                 session_err_set(err, LR_ERR_BACKEND, "vreg replay mismatch");
