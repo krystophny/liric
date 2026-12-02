@@ -591,9 +591,6 @@ if(WITH_BENCH_TOOLS AND UNIX)
         LIRIC_BENCH_HAVE_REAL_LLVM_BACKEND=$<BOOL:${WITH_REAL_LLVM_BACKEND}>
     )
 
-    add_executable(bench_overhead_probe tools/bench_overhead_probe.c tools/bench_common.c)
-    target_link_libraries(bench_overhead_probe PRIVATE ${LIRIC_PLATFORM_LIBS})
-
     option(WITH_BENCH_TCC "Build bench_tcc target (requires libtcc)" ON)
     if(WITH_BENCH_TCC)
         find_path(LIRTCC_INCLUDE_DIR libtcc.h)
