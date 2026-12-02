@@ -1485,20 +1485,6 @@ static bool bind_vreg_type(lr_parser_t *p, uint32_t vreg, lr_type_t *expected_ty
     return false;
 }
 
-static void operand_to_desc(const lr_operand_t *op, lr_operand_desc_t *out) {
-    out->kind = (int)op->kind;
-    out->type = op->type;
-    out->global_offset = op->global_offset;
-    switch (op->kind) {
-    case LR_VAL_VREG:    out->vreg = op->vreg; break;
-    case LR_VAL_IMM_I64: out->imm_i64 = op->imm_i64; break;
-    case LR_VAL_IMM_F64: out->imm_f64 = op->imm_f64; break;
-    case LR_VAL_BLOCK:   out->block_id = op->block_id; break;
-    case LR_VAL_GLOBAL:  out->global_id = op->global_id; break;
-    default: break;
-    }
-}
-
 static uint32_t stream_emit(lr_parser_t *p, lr_opcode_t op, lr_type_t *type,
                              uint32_t dest, const lr_operand_t *ops,
                              uint32_t nops, const uint32_t *indices,
@@ -1509,7 +1495,7 @@ static uint32_t stream_emit(lr_parser_t *p, lr_opcode_t op, lr_type_t *type,
     lr_operand_desc_t desc_ops[66];
     uint32_t n = nops < 66 ? nops : 66;
     for (uint32_t i = 0; i < n; i++)
-        operand_to_desc(&ops[i], &desc_ops[i]);
+        desc_ops[i] = lr_operand_to_desc(&ops[i]);
 
     lr_inst_desc_t desc;
     memset(&desc, 0, sizeof(desc));

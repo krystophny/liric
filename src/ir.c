@@ -948,6 +948,50 @@ lr_operand_t lr_op_imm_f64(double val, lr_type_t *type) {
     };
 }
 
+/* lr_operand_kind_t and the LR_OP_KIND_* values share one numbering. */
+lr_operand_desc_t lr_operand_to_desc(const lr_operand_t *op) {
+    lr_operand_desc_t d;
+    memset(&d, 0, sizeof(d));
+    d.kind = LR_OP_KIND_UNDEF;
+    if (!op)
+        return d;
+    d.kind = (int)op->kind;
+    d.type = op->type;
+    d.global_offset = op->global_offset;
+    switch (op->kind) {
+    case LR_VAL_VREG:     d.vreg = op->vreg; break;
+    case LR_VAL_IMM_I64:  d.imm_i64 = op->imm_i64; break;
+    case LR_VAL_IMM_F64:  d.imm_f64 = op->imm_f64; break;
+    case LR_VAL_IMM_F128: memcpy(d.imm_f128, op->imm_f128, sizeof(d.imm_f128)); break;
+    case LR_VAL_BLOCK:    d.block_id = op->block_id; break;
+    case LR_VAL_GLOBAL:   d.global_id = op->global_id; break;
+    default: break;
+    }
+    return d;
+}
+
+lr_operand_t lr_operand_from_desc(const lr_operand_desc_t *d) {
+    lr_operand_t op;
+    memset(&op, 0, sizeof(op));
+    if (!d) {
+        op.kind = LR_VAL_UNDEF;
+        return op;
+    }
+    op.kind = (lr_operand_kind_t)d->kind;
+    op.type = d->type;
+    op.global_offset = d->global_offset;
+    switch (d->kind) {
+    case LR_OP_KIND_VREG:     op.vreg = d->vreg; break;
+    case LR_OP_KIND_IMM_I64:  op.imm_i64 = d->imm_i64; break;
+    case LR_OP_KIND_IMM_F64:  op.imm_f64 = d->imm_f64; break;
+    case LR_OP_KIND_IMM_F128: memcpy(op.imm_f128, d->imm_f128, sizeof(op.imm_f128)); break;
+    case LR_OP_KIND_BLOCK:    op.block_id = d->block_id; break;
+    case LR_OP_KIND_GLOBAL:   op.global_id = d->global_id; break;
+    default: break;
+    }
+    return op;
+}
+
 lr_operand_t lr_op_block(uint32_t id) {
     return (lr_operand_t){
         .kind = LR_VAL_BLOCK, .block_id = id, .global_offset = 0

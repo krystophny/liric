@@ -62,42 +62,12 @@ bool lr_target_can_compile(const lr_target_t *target, lr_compile_mode_t mode) {
     return true;
 }
 
+/* Native code generators have no binary128 immediates. */
 static int operand_to_desc(const lr_operand_t *op, lr_operand_desc_t *out) {
-    if (!op || !out)
+    if (!op || !out || op->kind == LR_VAL_IMM_F128)
         return -1;
-    memset(out, 0, sizeof(*out));
-    out->type = op->type;
-    out->global_offset = op->global_offset;
-    switch (op->kind) {
-    case LR_VAL_VREG:
-        out->kind = LR_OP_KIND_VREG;
-        out->vreg = op->vreg;
-        return 0;
-    case LR_VAL_IMM_I64:
-        out->kind = LR_OP_KIND_IMM_I64;
-        out->imm_i64 = op->imm_i64;
-        return 0;
-    case LR_VAL_IMM_F64:
-        out->kind = LR_OP_KIND_IMM_F64;
-        out->imm_f64 = op->imm_f64;
-        return 0;
-    case LR_VAL_BLOCK:
-        out->kind = LR_OP_KIND_BLOCK;
-        out->block_id = op->block_id;
-        return 0;
-    case LR_VAL_GLOBAL:
-        out->kind = LR_OP_KIND_GLOBAL;
-        out->global_id = op->global_id;
-        return 0;
-    case LR_VAL_NULL:
-        out->kind = LR_OP_KIND_NULL;
-        return 0;
-    case LR_VAL_UNDEF:
-        out->kind = LR_OP_KIND_UNDEF;
-        return 0;
-    default:
-        return -1;
-    }
+    *out = lr_operand_to_desc(op);
+    return 0;
 }
 
 static int replay_phi_copies(const lr_target_t *target, void *compile_ctx,
