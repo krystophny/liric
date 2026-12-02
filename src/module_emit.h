@@ -14,12 +14,6 @@ int lr_emit_module_object_path_mode(lr_module_t *module,
                                     char *err,
                                     size_t err_cap);
 
-int lr_emit_module_object_path(lr_module_t *module,
-                               const char *target_name,
-                               const char *path,
-                               char *err,
-                               size_t err_cap);
-
 int lr_emit_module_object_stream(lr_module_t *module,
                                  const char *target_name,
                                  int opt_level,
@@ -35,12 +29,5 @@ int lr_emit_module_executable_path_mode(lr_module_t *module,
                                         int opt_level,
                                         char *err,
                                         size_t err_cap);
-
-int lr_emit_module_executable_path(lr_module_t *module,
-                                   const char *target_name,
-                                   const char *path,
-                                   const char *entry,
-                                   char *err,
-                                   size_t err_cap);
 
 #endif

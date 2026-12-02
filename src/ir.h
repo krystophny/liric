@@ -218,7 +218,6 @@ lr_global_t *lr_global_create(lr_module_t *m, const char *name, lr_type_t *type,
 lr_operand_t lr_op_vreg(uint32_t vreg, lr_type_t *type);
 lr_operand_t lr_op_imm_i64(int64_t val, lr_type_t *type);
 lr_operand_t lr_op_imm_f64(double val, lr_type_t *type);
-lr_operand_t lr_op_imm_f128(const uint8_t bits[16], lr_type_t *type);
 lr_operand_t lr_op_block(uint32_t id);
 lr_operand_t lr_op_global(uint32_t id, lr_type_t *type);
 lr_operand_t lr_op_null(lr_type_t *type);
@@ -266,11 +265,8 @@ int lr_module_merge(lr_module_t *dest, lr_module_t *src);
 
 void lr_dump_func_signature(const lr_func_t *f, FILE *out);
 void lr_dump_block_label(const lr_func_t *f, const lr_block_t *b, FILE *out);
-void lr_dump_inst(const lr_inst_t *inst, const lr_module_t *m,
-                  const lr_func_t *f, FILE *out);
 void lr_dump_inst_opts(const lr_inst_t *inst, const lr_module_t *m,
                        const lr_func_t *f, FILE *out, unsigned dump_flags);
-void lr_dump_global(const lr_module_t *m, const lr_global_t *g, FILE *out);
 void lr_dump_global_opts(const lr_module_t *m, const lr_global_t *g, FILE *out,
                          unsigned dump_flags);
 void lr_dump_func(const lr_func_t *f, const lr_module_t *m, FILE *out);

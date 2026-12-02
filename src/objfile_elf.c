@@ -277,23 +277,6 @@ lr_reloc_mapped_t elf_reloc_aarch64(uint8_t liric_type) {
     return m;
 }
 
-lr_reloc_mapped_t elf_reloc_riscv64(uint8_t liric_type) {
-    lr_reloc_mapped_t m = {0};
-    switch (liric_type) {
-    case LR_RELOC_RISCV64_JAL:
-        m.native_type = R_RISCV_JAL;
-        m.addend = 0;
-        m.is_pcrel = true;
-        break;
-    default:
-        m.native_type = R_RISCV_NONE;
-        m.addend = 0;
-        m.is_pcrel = false;
-        break;
-    }
-    return m;
-}
-
 /*
  * ELF64 relocatable object layout:
  *   ELF header          (64 bytes)

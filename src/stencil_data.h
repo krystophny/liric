@@ -29,7 +29,6 @@ typedef struct lr_stencil {
 } lr_stencil_t;
 
 size_t lr_stencil_count_generated(void);
-const lr_stencil_t *lr_stencil_at_generated(size_t index);
 const lr_stencil_t *lr_stencil_lookup_generated(const char *name);
 
 #endif
