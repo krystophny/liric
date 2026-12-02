@@ -631,7 +631,6 @@ int test_target_riscv64_streaming_hooks_smoke(void) {
 
 int test_target_riscv64_streaming_reports_unsupported_ops(void) {
     const lr_opcode_t unsupported_ops[] = {
-        LR_OP_ALLOCA,
         LR_OP_BR,
         LR_OP_CONDBR,
         LR_OP_EXTRACTVALUE,
@@ -643,7 +642,6 @@ int test_target_riscv64_streaming_reports_unsupported_ops(void) {
         LR_OP_INTTOPTR,
         LR_OP_LOAD,
         LR_OP_PTRTOINT,
-        LR_OP_SELECT,
         LR_OP_STORE,
         LR_OP_UITOFP,
         LR_OP_UNREACHABLE,
