@@ -1,4 +1,5 @@
 #include <liric/liric_session.h>
+#include "platform/platform_os.h"
 #include "arena.h"
 #include "bc_decode.h"
 #include "ir.h"
@@ -19,21 +20,7 @@
 extern const uint8_t bc_ret42_data[];
 extern const size_t bc_ret42_len;
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 static inline void fn_ptr_cast(void *dst, void *src) {
     memcpy(dst, &src, sizeof(src));
@@ -1509,7 +1496,7 @@ int test_session_ir_print(void) {
     TEST_ASSERT_EQ(rc, 0, "func end");
     TEST_ASSERT(addr != NULL, "compiled function address");
 
-    FILE *tmp = tmpfile();
+    FILE *tmp = lr_platform_tmpfile();
     TEST_ASSERT(tmp != NULL, "tmpfile");
     rc = lr_session_dump_ir(s, tmp, &err);
     TEST_ASSERT_EQ(rc, 0, "ir dump");
@@ -1539,7 +1526,7 @@ int test_session_ir_print(void) {
 }
 
 static char *dump_module_text(lr_module_t *module) {
-    FILE *tmp = tmpfile();
+    FILE *tmp = lr_platform_tmpfile();
     long len;
     char *text;
     if (!tmp)
@@ -1683,7 +1670,7 @@ int test_session_scalar_gep_undef_tail_trimmed(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "func end");
 
-    tmp = tmpfile();
+    tmp = lr_platform_tmpfile();
     TEST_ASSERT(tmp != NULL, "tmpfile");
     rc = lr_session_dump_ir(s, tmp, &err);
     TEST_ASSERT_EQ(rc, 0, "ir dump");
@@ -1769,7 +1756,7 @@ int test_ir_dump_scalar_gep_undef_tail_trimmed(void) {
     TEST_ASSERT(inst != NULL, "ret create");
     lr_block_append(b, inst);
 
-    tmp = tmpfile();
+    tmp = lr_platform_tmpfile();
     TEST_ASSERT(tmp != NULL, "tmpfile");
     lr_dump_func(f, m, tmp);
 
@@ -1829,7 +1816,7 @@ int test_ir_dump_declares_undeclared_call_targets(void) {
     m = lr_parse_ll_text(src, strlen(src), arena, err, sizeof(err));
     TEST_ASSERT(m != NULL, err);
 
-    tmp = tmpfile();
+    tmp = lr_platform_tmpfile();
     TEST_ASSERT(tmp != NULL, "tmpfile");
     lr_module_dump(m, tmp);
     fseek(tmp, 0, SEEK_END);
@@ -2080,7 +2067,7 @@ int test_session_emit_object_llvm_mode_contract(void) {
     lr_error_t err = {0};
     int rc = -1;
     int result = 1;
-    const char *path = "/tmp/liric_test_session_emit_obj_llvm.o";
+    const char *path = test_tmp_path("liric_test_session_emit_obj_llvm.o");
 
     cfg.mode = LR_MODE_IR;
     cfg.backend = LR_SESSION_BACKEND_LLVM;
@@ -2182,9 +2169,11 @@ static int emit_link_run_llvm_object(int opt_level, int expected_rc) {
     const char *src = undeclared_runtime_call_ir();
     char err[256] = {0};
     const lr_target_t *target = NULL;
-    char obj_path[] = "/tmp/liric_llvm_decl_obj_XXXXXX.o";
-    char exe_path[] = "/tmp/liric_llvm_decl_exe_XXXXXX";
-    char cmd[512];
+    char obj_path[4096];
+    test_tmp_path_into(obj_path, sizeof(obj_path), "liric_llvm_decl_obj_XXXXXX.o");
+    char exe_path[4096];
+    test_tmp_path_into(exe_path, sizeof(exe_path), "liric_llvm_decl_exe_XXXXXX");
+    char cmd[8400];
     int obj_fd = -1;
     int exe_fd = -1;
     int rc;
@@ -2273,7 +2262,7 @@ int test_session_ir_exe_ret_42(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "func end");
 
-    const char *path = "/tmp/liric_test_ir_ret42";
+    const char *path = test_tmp_path("liric_test_ir_ret42");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2315,7 +2304,7 @@ int test_session_ir_exe_branch(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "func end");
 
-    const char *path = "/tmp/liric_test_ir_branch";
+    const char *path = test_tmp_path("liric_test_ir_branch");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2359,7 +2348,7 @@ int test_session_ir_exe_call(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "_start func end");
 
-    const char *path = "/tmp/liric_test_ir_call";
+    const char *path = test_tmp_path("liric_test_ir_call");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2412,7 +2401,7 @@ int test_session_ir_exe_loop(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "func end");
 
-    const char *path = "/tmp/liric_test_ir_loop";
+    const char *path = test_tmp_path("liric_test_ir_loop");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2442,7 +2431,7 @@ int test_session_direct_exe_ret_42(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "func end");
 
-    const char *path = "/tmp/liric_test_direct_ret42";
+    const char *path = test_tmp_path("liric_test_direct_ret42");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2484,7 +2473,7 @@ int test_session_direct_exe_branch(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "func end");
 
-    const char *path = "/tmp/liric_test_direct_branch";
+    const char *path = test_tmp_path("liric_test_direct_branch");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2528,7 +2517,7 @@ int test_session_direct_exe_call(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "_start func end");
 
-    const char *path = "/tmp/liric_test_direct_call";
+    const char *path = test_tmp_path("liric_test_direct_call");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2581,7 +2570,7 @@ int test_session_direct_exe_loop_phi(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "func end");
 
-    const char *path = "/tmp/liric_test_direct_loop_phi";
+    const char *path = test_tmp_path("liric_test_direct_loop_phi");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2640,7 +2629,7 @@ int test_session_direct_exe_counted_loop_phi(void) {
     rc = lr_session_func_end(s, NULL, &err);
     TEST_ASSERT_EQ(rc, 0, "func end");
 
-    const char *path = "/tmp/liric_test_direct_counted_loop_phi";
+    const char *path = test_tmp_path("liric_test_direct_counted_loop_phi");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2679,7 +2668,7 @@ int test_session_direct_jit_and_exe(void) {
     TEST_ASSERT_EQ(fn(), 99, "jit call returns 99");
 
     /* Also emit as executable */
-    const char *path = "/tmp/liric_test_direct_jit_and_exe";
+    const char *path = test_tmp_path("liric_test_direct_jit_and_exe");
     rc = lr_session_emit_exe(s, path, &err);
     TEST_ASSERT_EQ(rc, 0, "emit exe");
 
@@ -2699,7 +2688,7 @@ int test_session_blob_import_emit_exe_sets_executable_bit(void) {
     lr_type_t *i32 = NULL;
     uint8_t *pkg = NULL;
     size_t pkg_len = 0;
-    const char *path = "/tmp/liric_test_blob_import_emit_exe";
+    const char *path = test_tmp_path("liric_test_blob_import_emit_exe");
     struct stat st;
     int rc;
 
@@ -2800,7 +2789,7 @@ int test_session_runtime_archive_target_mismatch_rejected(void) {
     lr_type_t *i32 = NULL;
     uint8_t *archive_data = NULL;
     size_t archive_len = 0;
-    const char *path = "/tmp/liric_test_runtime_archive_target_mismatch";
+    const char *path = test_tmp_path("liric_test_runtime_archive_target_mismatch");
     int rc;
 
     cfg.mode = LR_MODE_DIRECT;
@@ -3097,7 +3086,7 @@ cleanup:
 
 static char *session_dump_text(lr_session_t *s) {
     lr_error_t err;
-    FILE *tmp = tmpfile();
+    FILE *tmp = lr_platform_tmpfile();
     long len;
     char *buf;
     if (!tmp)
@@ -3435,7 +3424,7 @@ int test_session_integer_print_dominance_preserved(void) {
     char *snap_after = NULL;
     char *dump1 = NULL;
     char *dump2 = NULL;
-    const char *obj_path = "/tmp/liric_test_dominance_int_print.o";
+    const char *obj_path = test_tmp_path("liric_test_dominance_int_print.o");
 
     cfg.mode = LR_MODE_IR;
     cfg.backend = LR_SESSION_BACKEND_COPY_PATCH;
@@ -3535,7 +3524,7 @@ int test_session_non_dominating_value_not_moved(void) {
     char *snap_after = NULL;
     char *dump1 = NULL;
     char *dump2 = NULL;
-    const char *obj_path = "/tmp/liric_test_non_dominating.o";
+    const char *obj_path = test_tmp_path("liric_test_non_dominating.o");
 
     cfg.mode = LR_MODE_IR;
     cfg.backend = LR_SESSION_BACKEND_COPY_PATCH;

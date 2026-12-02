@@ -1,3 +1,4 @@
+#include "platform/platform_os.h"
 #include "../src/liric.h"
 #include "../src/jit.h"
 #include "ir.h"
@@ -60,7 +61,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--roundtrip") == 0) {
         for (lr_func_t *f = module->first_func; f; f = f->next)
             if (f->first_block && lr_func_finalize(f, module->arena) != 0) return 1;
-        FILE *dump = tmpfile();
+        FILE *dump = lr_platform_tmpfile();
         if (!dump) return 1;
         lr_module_dump(module, dump);
         if (fseek(dump, 0, SEEK_END) != 0) return 1;

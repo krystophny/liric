@@ -7,21 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 static int code_contains_u32_le(const uint8_t *buf, size_t len, uint32_t word) {
     for (size_t i = 0; i + 4 <= len; i += 4) {

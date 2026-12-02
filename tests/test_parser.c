@@ -1,3 +1,4 @@
+#include "platform/platform_os.h"
 #include "../src/arena.h"
 #include "../src/ir.h"
 #include "../src/ll_parser.h"
@@ -8,21 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 static int appendf(char **buf, size_t *len, size_t *cap, const char *fmt, ...) {
     va_list ap;
@@ -1558,7 +1545,7 @@ int test_parser_vector_type_roundtrip(void) {
     TEST_ASSERT_EQ(f->param_types[0]->array.elem->kind, LR_TYPE_FLOAT,
                    "vector element type is float");
 
-    tmp = tmpfile();
+    tmp = lr_platform_tmpfile();
     TEST_ASSERT(tmp != NULL, "tmpfile for dump");
     lr_module_dump(m, tmp);
     fflush(tmp);

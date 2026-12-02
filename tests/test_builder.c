@@ -1,3 +1,4 @@
+#include "platform/platform_os.h"
 #include "../src/liric_low_level.h"
 #include <liric/liric_compat.h>
 #include <stdio.h>
@@ -5,21 +6,7 @@
 #include <string.h>
 #include <stdint.h>
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 static inline void fn_ptr_cast(void *dst, void *src) {
     memcpy(dst, &src, sizeof(src));
@@ -274,7 +261,7 @@ int test_builder_compat_direct_multi_suspend_reloc_ranges(void) {
     }
     lc_create_ret(mod, a_entry, ret1);
 
-    tmp = tmpfile();
+    tmp = lr_platform_tmpfile();
     if (!tmp) {
         fprintf(stderr, "  FAIL: tmpfile create\n");
         goto cleanup;
@@ -417,7 +404,7 @@ int test_builder_compat_scalar_gep_undef_tail_trimmed(void) {
     return 0;
 #else
     int result = 1;
-    const char *obj_path = "/tmp/liric_test_compat_scalar_gep_trim.o";
+    const char *obj_path = test_tmp_path("liric_test_compat_scalar_gep_trim.o");
     const char *old_policy = getenv("LIRIC_POLICY");
     const char *old_mode = getenv("LIRIC_COMPILE_MODE");
     char *old_policy_copy = old_policy ? strdup(old_policy) : NULL;
@@ -762,7 +749,7 @@ int test_builder_compat_emit_object_to_file(void) {
     TEST_ASSERT(mod != NULL, "compat module create");
     TEST_ASSERT_EQ(build_compat_ret_module(mod, "main", 42), 0, "build module");
 
-    FILE *tmp = tmpfile();
+    FILE *tmp = lr_platform_tmpfile();
     TEST_ASSERT(tmp != NULL, "tmpfile create");
 
     int rc = lc_module_emit_object_to_file(mod, tmp);
@@ -780,7 +767,7 @@ int test_builder_compat_emit_object_to_file(void) {
 int test_builder_compat_emit_object_llvm_mode_contract(void) {
     int rc = -1;
     int result = 1;
-    const char *path = "/tmp/liric_test_compat_emit_obj_llvm.o";
+    const char *path = test_tmp_path("liric_test_compat_emit_obj_llvm.o");
     lc_context_t *ctx = NULL;
     lc_module_compat_t *mod = NULL;
 
@@ -901,7 +888,7 @@ int test_builder_compat_load_library_null_rejects(void) {
 int test_builder_compat_emit_executable_llvm_mode_contract(void) {
     int rc = -1;
     int result = 1;
-    const char *path = "/tmp/liric_test_compat_emit_exe_llvm";
+    const char *path = test_tmp_path("liric_test_compat_emit_exe_llvm");
     lc_context_t *ctx = NULL;
     lc_module_compat_t *mod = NULL;
 
@@ -1033,7 +1020,7 @@ int test_builder_compat_direct_large_object_emission(void) {
         }
     }
 
-    tmp = tmpfile();
+    tmp = lr_platform_tmpfile();
     if (!tmp) {
         fprintf(stderr, "  FAIL: tmpfile create\n");
         goto cleanup;
