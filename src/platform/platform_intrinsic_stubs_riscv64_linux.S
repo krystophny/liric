@@ -1668,3 +1668,206 @@ lr_stub_llvm_lifetime_start_end:
 lr_stub_llvm_lifetime_end_begin:
     ret
 lr_stub_llvm_lifetime_end_end:
+
+# --- fshl / fshr (funnel shifts) ---
+# The concatenation a:b fits a register up to i32. i8/i16 results are
+# zero-extended, i32 results sign-extended.
+
+.globl lr_stub_llvm_fshl_i8_begin
+.globl lr_stub_llvm_fshl_i8_end
+lr_stub_llvm_fshl_i8_begin:
+    andi a2, a2, 7
+    andi a0, a0, 0xff
+    andi a1, a1, 0xff
+    slli a0, a0, 8
+    or a0, a0, a1
+    sll a0, a0, a2
+    srli a0, a0, 8
+    andi a0, a0, 0xff
+    ret
+lr_stub_llvm_fshl_i8_end:
+
+.globl lr_stub_llvm_fshl_i16_begin
+.globl lr_stub_llvm_fshl_i16_end
+lr_stub_llvm_fshl_i16_begin:
+    andi a2, a2, 15
+    slli a0, a0, 48
+    srli a0, a0, 48
+    slli a1, a1, 48
+    srli a1, a1, 48
+    slli a0, a0, 16
+    or a0, a0, a1
+    sll a0, a0, a2
+    srli a0, a0, 16
+    slli a0, a0, 48
+    srli a0, a0, 48
+    ret
+lr_stub_llvm_fshl_i16_end:
+
+.globl lr_stub_llvm_fshl_i32_begin
+.globl lr_stub_llvm_fshl_i32_end
+lr_stub_llvm_fshl_i32_begin:
+    andi a2, a2, 31
+    slli a1, a1, 32
+    srli a1, a1, 32
+    slli a0, a0, 32
+    or a0, a0, a1
+    sll a0, a0, a2
+    srai a0, a0, 32
+    ret
+lr_stub_llvm_fshl_i32_end:
+
+.globl lr_stub_llvm_fshr_i8_begin
+.globl lr_stub_llvm_fshr_i8_end
+lr_stub_llvm_fshr_i8_begin:
+    andi a2, a2, 7
+    andi a0, a0, 0xff
+    andi a1, a1, 0xff
+    slli a0, a0, 8
+    or a0, a0, a1
+    srl a0, a0, a2
+    andi a0, a0, 0xff
+    ret
+lr_stub_llvm_fshr_i8_end:
+
+.globl lr_stub_llvm_fshr_i16_begin
+.globl lr_stub_llvm_fshr_i16_end
+lr_stub_llvm_fshr_i16_begin:
+    andi a2, a2, 15
+    slli a0, a0, 48
+    srli a0, a0, 48
+    slli a1, a1, 48
+    srli a1, a1, 48
+    slli a0, a0, 16
+    or a0, a0, a1
+    srl a0, a0, a2
+    slli a0, a0, 48
+    srli a0, a0, 48
+    ret
+lr_stub_llvm_fshr_i16_end:
+
+.globl lr_stub_llvm_fshr_i32_begin
+.globl lr_stub_llvm_fshr_i32_end
+lr_stub_llvm_fshr_i32_begin:
+    andi a2, a2, 31
+    slli a1, a1, 32
+    srli a1, a1, 32
+    slli a0, a0, 32
+    or a0, a0, a1
+    srl a0, a0, a2
+    sext.w a0, a0
+    ret
+lr_stub_llvm_fshr_i32_end:
+
+.globl lr_stub_llvm_fshl_i64_begin
+.globl lr_stub_llvm_fshl_i64_end
+lr_stub_llvm_fshl_i64_begin:
+    # b >> 1 >> (63 - s) stays defined at s = 0
+    andi a2, a2, 63
+    sll t0, a0, a2
+    srli t1, a1, 1
+    xori t2, a2, 63
+    srl t1, t1, t2
+    or a0, t0, t1
+    ret
+lr_stub_llvm_fshl_i64_end:
+
+.globl lr_stub_llvm_fshr_i64_begin
+.globl lr_stub_llvm_fshr_i64_end
+lr_stub_llvm_fshr_i64_begin:
+    andi a2, a2, 63
+    srl t0, a1, a2
+    slli t1, a0, 1
+    xori t2, a2, 63
+    sll t1, t1, t2
+    or a0, t0, t1
+    ret
+lr_stub_llvm_fshr_i64_end:
+
+# --- smax / smin / umax / umin ---
+
+.globl lr_stub_llvm_smax_i32_begin
+.globl lr_stub_llvm_smax_i32_end
+lr_stub_llvm_smax_i32_begin:
+    sext.w a0, a0
+    sext.w a1, a1
+    bge a0, a1, 1f
+    mv a0, a1
+1:
+    ret
+lr_stub_llvm_smax_i32_end:
+
+.globl lr_stub_llvm_smax_i64_begin
+.globl lr_stub_llvm_smax_i64_end
+lr_stub_llvm_smax_i64_begin:
+    bge a0, a1, 1f
+    mv a0, a1
+1:
+    ret
+lr_stub_llvm_smax_i64_end:
+
+.globl lr_stub_llvm_smin_i32_begin
+.globl lr_stub_llvm_smin_i32_end
+lr_stub_llvm_smin_i32_begin:
+    sext.w a0, a0
+    sext.w a1, a1
+    bge a1, a0, 1f
+    mv a0, a1
+1:
+    ret
+lr_stub_llvm_smin_i32_end:
+
+.globl lr_stub_llvm_smin_i64_begin
+.globl lr_stub_llvm_smin_i64_end
+lr_stub_llvm_smin_i64_begin:
+    bge a1, a0, 1f
+    mv a0, a1
+1:
+    ret
+lr_stub_llvm_smin_i64_end:
+
+.globl lr_stub_llvm_umax_i32_begin
+.globl lr_stub_llvm_umax_i32_end
+lr_stub_llvm_umax_i32_begin:
+    slli t0, a0, 32
+    srli t0, t0, 32
+    slli t1, a1, 32
+    srli t1, t1, 32
+    bgeu t0, t1, 1f
+    mv a0, a1
+1:
+    sext.w a0, a0
+    ret
+lr_stub_llvm_umax_i32_end:
+
+.globl lr_stub_llvm_umax_i64_begin
+.globl lr_stub_llvm_umax_i64_end
+lr_stub_llvm_umax_i64_begin:
+    bgeu a0, a1, 1f
+    mv a0, a1
+1:
+    ret
+lr_stub_llvm_umax_i64_end:
+
+.globl lr_stub_llvm_umin_i32_begin
+.globl lr_stub_llvm_umin_i32_end
+lr_stub_llvm_umin_i32_begin:
+    slli t0, a0, 32
+    srli t0, t0, 32
+    slli t1, a1, 32
+    srli t1, t1, 32
+    bgeu t1, t0, 1f
+    mv a0, a1
+1:
+    sext.w a0, a0
+    ret
+lr_stub_llvm_umin_i32_end:
+
+.globl lr_stub_llvm_umin_i64_begin
+.globl lr_stub_llvm_umin_i64_end
+lr_stub_llvm_umin_i64_begin:
+    bgeu a1, a0, 1f
+    mv a0, a1
+1:
+    ret
+lr_stub_llvm_umin_i64_end:

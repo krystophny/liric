@@ -110,12 +110,7 @@ typedef struct {
     X("llvm.assume", llvm_assume) \
     X("llvm.trap", llvm_trap) \
     X("llvm.is.fpclass.f32", llvm_is_fpclass_f32) \
-    X("llvm.is.fpclass.f64", llvm_is_fpclass_f64)
-
-/* Stubs that x86_64 and aarch64 provide beyond the common set. */
-#define LR_STUBS_X86_64_AARCH64(X) \
-    X("llvm.fabs.v2f32", llvm_fabs_v2f32) \
-    X("llvm.fabs.v2f64", llvm_fabs_v2f64) \
+    X("llvm.is.fpclass.f64", llvm_is_fpclass_f64) \
     X("llvm.fshl.i8", llvm_fshl_i8) \
     X("llvm.fshl.i16", llvm_fshl_i16) \
     X("llvm.fshl.i32", llvm_fshl_i32) \
@@ -132,6 +127,11 @@ typedef struct {
     X("llvm.umin.i32", llvm_umin_i32) \
     X("llvm.umax.i64", llvm_umax_i64) \
     X("llvm.umin.i64", llvm_umin_i64)
+
+/* Stubs that x86_64 and aarch64 provide beyond the common set. */
+#define LR_STUBS_X86_64_AARCH64(X) \
+    X("llvm.fabs.v2f32", llvm_fabs_v2f32) \
+    X("llvm.fabs.v2f64", llvm_fabs_v2f64)
 
 /* Stubs that only riscv64 provides. */
 #define LR_STUBS_RISCV64(X) \
