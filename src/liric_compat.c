@@ -5702,20 +5702,6 @@ lc_value_t *lc_const_array_from_values(lc_module_compat_t *mod,
     total = lr_type_size(array_ty);
     elem_sz = lr_type_size(elem_ty);
 
-    if (getenv("LIRIC_COMPAT_DEBUG_ARRAY_CONST")) {
-        fprintf(stderr,
-                "[lc_const_array_from_values] count=%llu num_values=%u elem_kind=%d elem_sz=%zu total=%zu\n",
-                (unsigned long long)array_ty->array.count, num_values,
-                elem_ty ? (int)elem_ty->kind : -1, elem_sz, total);
-        for (uint32_t i = 0; i < num_values && i < 8; i++) {
-            lc_value_t *v = values ? values[i] : NULL;
-            fprintf(stderr, "  val[%u]: %s kind=%d ty_kind=%d agg_size=%zu int=%lld\n",
-                    i, v ? "set" : "null", v ? (int)v->kind : -1,
-                    (v && v->type) ? (int)v->type->kind : -1,
-                    (v && v->kind == LC_VAL_CONST_AGGREGATE) ? v->aggregate.size : 0u,
-                    (long long)((v && v->kind == LC_VAL_CONST_INT) ? v->const_int.val : 0));
-        }
-    }
 
     /* Some producers pass array constructors as a single aggregate value of
      * the full array type. Preserve that payload instead of treating it as
@@ -7819,32 +7805,12 @@ lc_value_t *lc_create_inttoptr(lc_module_compat_t *mod, lr_block_t *b,
 lc_value_t *lc_create_sitofp(lc_module_compat_t *mod, lr_block_t *b,
                               lr_func_t *f, lc_value_t *val,
                               lr_type_t *to_type, const char *name) {
-    if (getenv("LIRIC_TRACE_CASTS")) {
-        fprintf(stderr,
-                "[liric_cast] sitofp src_kind=%d src_ty=%d dst_ty=%d imm=%lld\n",
-                val ? (int)val->kind : -1,
-                (val && val->type) ? (int)val->type->kind : -1,
-                to_type ? (int)to_type->kind : -1,
-                (long long)((val && val->kind == LC_VAL_CONST_INT)
-                                ? val->const_int.val
-                                : 0));
-    }
     return compat_cast(mod, b, f, LR_OP_SITOFP, val, to_type, name);
 }
 
 lc_value_t *lc_create_uitofp(lc_module_compat_t *mod, lr_block_t *b,
                               lr_func_t *f, lc_value_t *val,
                               lr_type_t *to_type, const char *name) {
-    if (getenv("LIRIC_TRACE_CASTS")) {
-        fprintf(stderr,
-                "[liric_cast] uitofp src_kind=%d src_ty=%d dst_ty=%d imm=%lld\n",
-                val ? (int)val->kind : -1,
-                (val && val->type) ? (int)val->type->kind : -1,
-                to_type ? (int)to_type->kind : -1,
-                (long long)((val && val->kind == LC_VAL_CONST_INT)
-                                ? val->const_int.val
-                                : 0));
-    }
     return compat_cast(mod, b, f, LR_OP_UITOFP, val, to_type, name);
 }
 

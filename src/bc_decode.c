@@ -2624,7 +2624,6 @@ static bool bc_decode_function_block(bc_decoder_t *d, bc_reader_t *r,
     uint32_t switch_fixup_count = 0;
     uint32_t switch_fixup_cap = 0;
     uint32_t i;
-    bool dbg_switch = getenv("LIRIC_DBG_BC_SWITCH") != NULL;
     bool ok = true;
 
     memset(&local_vt, 0, sizeof(local_vt));
@@ -4032,31 +4031,6 @@ cmp_emit_done:
                                      case_bb, num_blocks);
                         ok = false;
                         break;
-                    }
-                    if (dbg_switch) {
-                        if (case_val_id < local_vt.count &&
-                            local_vt.values[case_val_id].kind == BC_VAL_CONST &&
-                            local_vt.values[case_val_id].operand.kind == LR_VAL_IMM_I64) {
-                            fprintf(stderr,
-                                    "bc switch: func=%s base=%u raw_case=%u imm=%lld case_bb=%u default_bb=%u\n",
-                                    func && func->name ? func->name : "<anon>",
-                                    next_value_id,
-                                    (unsigned)case_val_id,
-                                    (long long)local_vt.values[case_val_id].operand.imm_i64,
-                                    (unsigned)case_bb,
-                                    (unsigned)default_bb);
-                        } else {
-                            fprintf(stderr,
-                                    "bc switch: func=%s base=%u raw_case=%u kind=%d case_bb=%u default_bb=%u\n",
-                                    func && func->name ? func->name : "<anon>",
-                                    next_value_id,
-                                    (unsigned)case_val_id,
-                                    (case_val_id < local_vt.count)
-                                        ? (int)local_vt.values[case_val_id].kind
-                                        : -1,
-                                    (unsigned)case_bb,
-                                    (unsigned)default_bb);
-                        }
                     }
                     case_op = bc_make_operand_from_value(d, &local_vt, case_val_id,
                                                          func, switch_ty);

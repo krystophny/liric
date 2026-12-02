@@ -172,21 +172,9 @@ static void upsert_lookup_sig_entry(LLVMLiricSessionStateRef state,
 static void record_module_lookup_signatures(LLVMLiricSessionStateRef state,
                                             const lr_module_t *module) {
     const lr_func_t *f;
-    int dbg_lookup = getenv("LIRIC_DEBUG_LOOKUP") != NULL;
     if (!state || !module)
         return;
     for (f = module->first_func; f; f = f->next) {
-        if (dbg_lookup) {
-            fprintf(stderr,
-                    "liric_sig func=%s is_decl=%d blocks=%u first_block=%p uses_llvm_abi=%d ret_kind=%d params=%u\n",
-                    f->name ? f->name : "<null>",
-                    (int)f->is_decl,
-                    f->num_blocks,
-                    (void *)f->first_block,
-                    (int)f->uses_llvm_abi,
-                    (int)classify_lookup_ret_kind(f->ret_type),
-                    f->num_params);
-        }
         if (!f->name || !f->name[0] || f->is_decl)
             continue;
         upsert_lookup_sig_entry(state, f->name, f->num_params,
@@ -678,7 +666,6 @@ int LLVMLiricSessionLoadLibrary(LLVMLiricSessionStateRef state,
 void *LLVMLiricSessionLookup(LLVMLiricSessionStateRef state, const char *name) {
     liric_lookup_sig_entry_t *sig;
     liric_lookup_wrapper_entry_t *wrapper;
-    int dbg_lookup = getenv("LIRIC_DEBUG_LOOKUP") != NULL;
     const char *resolved_name = name;
     char *prefixed_name = NULL;
     void *addr;
@@ -702,9 +689,6 @@ void *LLVMLiricSessionLookup(LLVMLiricSessionStateRef state, const char *name) {
     }
     if (!addr) {
         free(prefixed_name);
-        if (dbg_lookup) {
-            fprintf(stderr, "liric_lookup miss name=%s\n", name);
-        }
         return NULL;
     }
 
@@ -719,21 +703,8 @@ void *LLVMLiricSessionLookup(LLVMLiricSessionStateRef state, const char *name) {
             addr = defined_addr;
         } else {
             free(prefixed_name);
-            if (dbg_lookup) {
-                fprintf(stderr,
-                        "liric_lookup miss-defined name=%s resolved=%s (signature present)\n",
-                        name, resolved_name);
-            }
             return NULL;
         }
-    }
-    if (dbg_lookup) {
-        fprintf(stderr,
-                "liric_lookup jit=%p name=%s resolved=%s addr=%p sig=%p num_params=%u ret_kind=%d uses_llvm_abi=%d\n",
-                (void *)state->jit, name, resolved_name, addr, (void *)sig,
-                sig ? sig->num_params : 0u,
-                sig ? (int)sig->ret_kind : -1,
-                sig ? (int)sig->uses_llvm_abi : -1);
     }
     if (!sig || sig->num_params != 0 ||
         sig->ret_kind == LIRIC_LOOKUP_RET_OTHER ||
@@ -745,10 +716,6 @@ void *LLVMLiricSessionLookup(LLVMLiricSessionStateRef state, const char *name) {
     wrapper = find_lookup_wrapper(state, resolved_name, addr, sig->ret_kind);
     if (wrapper) {
         free(prefixed_name);
-        if (dbg_lookup) {
-            fprintf(stderr, "liric_lookup wrapper hit name=%s code=%p\n",
-                    resolved_name, wrapper->code);
-        }
         return wrapper->code;
     }
 
@@ -775,10 +742,6 @@ void *LLVMLiricSessionLookup(LLVMLiricSessionStateRef state, const char *name) {
     free(prefixed_name);
     wrapper->next = state->lookup_wrappers;
     state->lookup_wrappers = wrapper;
-    if (dbg_lookup) {
-        fprintf(stderr, "liric_lookup wrapper new name=%s code=%p target=%p kind=%d\n",
-                resolved_name, wrapper->code, addr, (int)sig->ret_kind);
-    }
     return wrapper->code;
 }
 
