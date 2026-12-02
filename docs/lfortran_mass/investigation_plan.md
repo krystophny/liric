@@ -17,8 +17,8 @@ produce independently correct results under their declared scope.
 - Missing producer tools/artifacts, unsupported cases and incomplete audit work
   are explicit, never counted as parity.
 
-The [case evidence](failure_task_list.md) and
-[taxonomy](../lfortran_failure_taxonomy.md) record observations. Internal
+The [2026-02-19 case snapshot](https://github.com/krystophny/liric/blob/d82f0d7f66e29ffee6388adf7c41ec39e8033e6b/docs/lfortran_mass/failure_task_list.md)
+and the [taxonomy](../lfortran_failure_taxonomy.md) record observations. Internal
 investigation order and debugging technique are agent choices. Apply
 [development principles](https://github.com/lazy-fortran/fo/blob/main/doc/GOAL_DRIVEN_DEVELOPMENT.md)
 and [ROADMAP goals](../../ROADMAP.md); independent audit CI does not block useful
