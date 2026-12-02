@@ -1,5 +1,6 @@
 #include <liric/liric_session.h>
 
+#include "platform/platform_os.h"
 #include "bc_decode.h"
 #include "ir.h"
 #include "runtime_archive.h"
@@ -182,7 +183,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "blob export failed: %s\n", err.msg);
         goto done;
     }
-    mem = tmpfile();
+    mem = lr_platform_tmpfile();
     if (!mem) {
         fprintf(stderr, "tmpfile failed\n");
         goto done;

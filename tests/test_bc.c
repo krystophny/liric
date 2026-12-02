@@ -1,3 +1,4 @@
+#include "platform/platform_os.h"
 #include "../src/liric.h"
 #include "../src/jit.h"
 #include "../src/bc_decode.h"
@@ -6,21 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 const uint8_t bc_ret42_data[] = {
   0x42, 0x43, 0xc0, 0xde, 0x35, 0x14, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00,
@@ -604,7 +591,7 @@ int test_bc_streaming_callback_dump_text_shape(void) {
     arena = lr_arena_create(0);
     TEST_ASSERT(arena != NULL, "arena alloc");
 
-    tmp = tmpfile();
+    tmp = lr_platform_tmpfile();
     TEST_ASSERT(tmp != NULL, "tmpfile");
     state.out = tmp;
 

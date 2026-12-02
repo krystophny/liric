@@ -60,21 +60,7 @@ static int tests_run = 0;
 static int tests_passed = 0;
 static int tests_failed = 0;
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 #define RUN_TEST(fn) do { \
     tests_run++; \
@@ -758,7 +744,7 @@ static int test_set_linkage_updates_object_symbol_binding() {
     llvm::IRBuilder<> builder(entry);
     builder.CreateRet(llvm::ConstantInt::get(i32, 0));
 
-    const char *path = "/tmp/liric_test_llvm_compat_linkage_binding.o";
+    const char *path = test_tmp_path("liric_test_llvm_compat_linkage_binding.o");
     std::remove(path);
     int rc = lc_module_emit_object(mod.getCompat(), path);
     TEST_ASSERT_EQ(rc, 0, "emit object for linkage binding test");

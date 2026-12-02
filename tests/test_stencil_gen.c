@@ -5,12 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64))
 static int has_hole(const lr_stencil_t *st, lr_stencil_hole_t hole) {
@@ -86,14 +81,14 @@ int test_stencil_gen_deterministic_output(void) {
 #if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64)) && \
     defined(LIRIC_STENCIL_GEN_EXE) && defined(LIRIC_STENCIL_SOURCE_DIR) && \
     defined(LIRIC_STENCIL_CC)
-    char out1[256];
-    char out2[256];
-    char cmd[2048];
+    char out1[4096];
+    char out2[4096];
+    char cmd[16384];
     int rc;
     long pid = (long)getpid();
 
-    snprintf(out1, sizeof(out1), "/tmp/liric_stencil_gen_%ld_a.h", pid);
-    snprintf(out2, sizeof(out2), "/tmp/liric_stencil_gen_%ld_b.h", pid);
+    snprintf(out1, sizeof(out1), "%s/liric_stencil_gen_%ld_a.h", test_tmp_dir(), pid);
+    snprintf(out2, sizeof(out2), "%s/liric_stencil_gen_%ld_b.h", test_tmp_dir(), pid);
 
     snprintf(cmd, sizeof(cmd),
              "\"%s\" --compiler \"%s\" --input-dir \"%s\" --output \"%s\"",
@@ -117,15 +112,15 @@ int test_stencil_gen_deterministic_output(void) {
 int test_stencil_gen_missing_input_fails(void) {
 #if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64)) && \
     defined(LIRIC_STENCIL_GEN_EXE) && defined(LIRIC_STENCIL_CC)
-    char out[256];
-    char cmd[2048];
+    char out[4096];
+    char cmd[16384];
     int rc;
     long pid = (long)getpid();
 
-    snprintf(out, sizeof(out), "/tmp/liric_stencil_gen_%ld_fail.h", pid);
+    snprintf(out, sizeof(out), "%s/liric_stencil_gen_%ld_fail.h", test_tmp_dir(), pid);
     snprintf(cmd, sizeof(cmd),
-             "\"%s\" --compiler \"%s\" --input-dir \"/tmp/liric_no_such_dir_%ld\" --output \"%s\"",
-             LIRIC_STENCIL_GEN_EXE, LIRIC_STENCIL_CC, pid, out);
+             "\"%s\" --compiler \"%s\" --input-dir \"%s/liric_no_such_dir_%ld\" --output \"%s\"",
+             LIRIC_STENCIL_GEN_EXE, LIRIC_STENCIL_CC, test_tmp_dir(), pid, out);
     rc = system(cmd);
     TEST_ASSERT(rc != 0, "stencil_gen should fail for missing input directory");
     unlink(out);

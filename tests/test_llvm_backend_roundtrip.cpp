@@ -44,21 +44,7 @@ static int tests_run = 0;
 static int tests_passed = 0;
 static int tests_failed = 0;
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        std::fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        std::fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                     msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 #define RUN_TEST(fn) do { \
     tests_run++; \
@@ -74,7 +60,8 @@ static int tests_failed = 0;
 
 static std::string make_temp_path(const char *prefix) {
 #if defined(__unix__) || defined(__APPLE__)
-    char path[] = "/tmp/liric_llvm_roundtrip_XXXXXX";
+    char path[4096];
+    test_tmp_path_into(path, sizeof(path), "liric_llvm_roundtrip_XXXXXX");
     int fd = mkstemp(path);
     if (fd >= 0) {
         close(fd);
@@ -115,7 +102,8 @@ static int run_exe_expect(const std::string &path, int expect_rc) {
 static int run_exe_capture_stdout(const std::string &path, int expect_rc,
                                   std::string &stdout_out) {
 #if defined(__unix__) || defined(__APPLE__)
-    char capture_path[] = "/tmp/liric_llvm_stdout_XXXXXX";
+    char capture_path[4096];
+    test_tmp_path_into(capture_path, sizeof(capture_path), "liric_llvm_stdout_XXXXXX");
     int capture_fd = mkstemp(capture_path);
     int status = 0;
     if (capture_fd < 0) {

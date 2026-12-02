@@ -3,21 +3,7 @@
 #include "../src/target_shared.h"
 #include <stdio.h>
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 static uint32_t count_block_opcode(const lr_block_t *block, lr_opcode_t op) {
     uint32_t count = 0;

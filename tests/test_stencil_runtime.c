@@ -3,12 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "test_util.h"
 
 int test_stencil_runtime_lookup_known_entries(void) {
 #if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64))

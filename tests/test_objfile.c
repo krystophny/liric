@@ -15,21 +15,8 @@ int lr_emit_object(lr_module_t *m, const lr_target_t *target, FILE *out);
 int lr_emit_executable(lr_module_t *m, const lr_target_t *target, FILE *out,
                        const char *entry_symbol);
 
-#define TEST_ASSERT(cond, msg) do { \
-    if (!(cond)) { \
-        fprintf(stderr, "  FAIL: %s (line %d)\n", msg, __LINE__); \
-        return 1; \
-    } \
-} while (0)
-
-#define TEST_ASSERT_EQ(a, b, msg) do { \
-    long long _a = (long long)(a), _b = (long long)(b); \
-    if (_a != _b) { \
-        fprintf(stderr, "  FAIL: %s: got %lld, expected %lld (line %d)\n", \
-                msg, _a, _b, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#include "platform/platform_os.h"
+#include "test_util.h"
 
 typedef struct {
     lr_session_t *session;
@@ -149,7 +136,7 @@ int test_objfile_elf_header(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    FILE *fp = tmpfile();
+    FILE *fp = lr_platform_tmpfile();
     TEST_ASSERT(fp != NULL, "tmpfile");
 
     int rc = lr_emit_object(bm.module, target, fp);
@@ -194,7 +181,7 @@ int test_objfile_elf_symbols(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    FILE *fp = tmpfile();
+    FILE *fp = lr_platform_tmpfile();
     TEST_ASSERT(fp != NULL, "tmpfile");
 
     int rc = lr_emit_object(bm.module, target, fp);
@@ -272,7 +259,7 @@ int test_objfile_elf_lfortran_module_init_symbol_is_weak(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    FILE *fp = tmpfile();
+    FILE *fp = lr_platform_tmpfile();
     TEST_ASSERT(fp != NULL, "tmpfile");
 
     int rc = lr_emit_object(bm.module, target, fp);
@@ -364,7 +351,7 @@ int test_objfile_elf_call_relocation(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    FILE *fp = tmpfile();
+    FILE *fp = lr_platform_tmpfile();
     TEST_ASSERT(fp != NULL, "tmpfile");
 
     int rc = lr_emit_object(bm.module, target, fp);
@@ -478,7 +465,7 @@ int test_objfile_elf_readelf_validates(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    const char *path = "/tmp/liric_test_objfile.o";
+    const char *path = test_tmp_path("liric_test_objfile.o");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -511,7 +498,7 @@ int test_objfile_elf_executable_aarch64_header(void) {
     const lr_target_t *target = lr_target_by_name("aarch64");
     TEST_ASSERT(target != NULL, "aarch64 target");
 
-    FILE *fp = tmpfile();
+    FILE *fp = lr_platform_tmpfile();
     TEST_ASSERT(fp != NULL, "tmpfile");
 
     int rc = lr_emit_executable(bm.module, target, fp, "f");
@@ -568,7 +555,7 @@ int test_objfile_session_emit_object_stream_direct(void) {
     TEST_ASSERT(bm.session != NULL, "direct session create");
 
     lr_error_t err = {0};
-    FILE *fp = tmpfile();
+    FILE *fp = lr_platform_tmpfile();
     TEST_ASSERT(fp != NULL, "tmpfile");
 
     int rc = lr_session_emit_object_stream(bm.session, fp, &err);
@@ -597,7 +584,7 @@ int test_objfile_session_emit_object_stream_ir(void) {
     TEST_ASSERT(bm.session != NULL, "ir session create");
 
     lr_error_t err = {0};
-    FILE *fp = tmpfile();
+    FILE *fp = lr_platform_tmpfile();
     TEST_ASSERT(fp != NULL, "tmpfile");
 
     int rc = lr_session_emit_object_stream(bm.session, fp, &err);
@@ -653,7 +640,7 @@ int test_objfile_link_and_run_direct(void) {
     TEST_ASSERT(bm.session != NULL, "direct session create");
 
     lr_error_t err = {0};
-    const char *obj_path = "/tmp/liric_test_direct_link.o";
+    const char *obj_path = test_tmp_path("liric_test_direct_link.o");
     FILE *fp = fopen(obj_path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -661,7 +648,7 @@ int test_objfile_link_and_run_direct(void) {
     fclose(fp);
     TEST_ASSERT_EQ(rc, 0, "emit direct .o");
 
-    const char *exe_path = "/tmp/liric_test_direct_linked";
+    const char *exe_path = test_tmp_path("liric_test_direct_linked");
     char cmd[512];
     snprintf(cmd, sizeof(cmd), "cc -o %s %s 2>/dev/null", exe_path, obj_path);
     rc = system(cmd);
@@ -689,7 +676,7 @@ int test_objfile_elf_exe_runs(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    const char *path = "/tmp/liric_test_elf_exe";
+    const char *path = test_tmp_path("liric_test_elf_exe");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -739,7 +726,7 @@ int test_objfile_link_and_run(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    const char *obj_path = "/tmp/liric_test_link.o";
+    const char *obj_path = test_tmp_path("liric_test_link.o");
     FILE *fp = fopen(obj_path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -747,7 +734,7 @@ int test_objfile_link_and_run(void) {
     fclose(fp);
     TEST_ASSERT_EQ(rc, 0, "emit object");
 
-    const char *exe_path = "/tmp/liric_test_linked";
+    const char *exe_path = test_tmp_path("liric_test_linked");
     char cmd[512];
     snprintf(cmd, sizeof(cmd), "cc -o %s %s 2>/dev/null", exe_path, obj_path);
     rc = system(cmd);
@@ -971,7 +958,7 @@ int test_dynelf_puts_hello(void) {
         return 0;
     }
 
-    const char *path = "/tmp/liric_test_dynelf_puts";
+    const char *path = test_tmp_path("liric_test_dynelf_puts");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -981,13 +968,14 @@ int test_dynelf_puts_hello(void) {
 
     chmod(path, 0755);
 
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "%s > /tmp/liric_test_dynelf_out.txt 2>&1", path);
+    const char *out_path = test_tmp_path("liric_test_dynelf_out.txt");
+    char cmd[8192];
+    snprintf(cmd, sizeof(cmd), "%s > %s 2>&1", path, out_path);
     int status = system(cmd);
     TEST_ASSERT(WIFEXITED(status), "exited normally");
     TEST_ASSERT_EQ(WEXITSTATUS(status), 0, "exit code 0");
 
-    FILE *out = fopen("/tmp/liric_test_dynelf_out.txt", "r");
+    FILE *out = fopen(out_path, "r");
     TEST_ASSERT(out != NULL, "open output");
     char line[256] = {0};
     char *got = fgets(line, sizeof(line), out);
@@ -996,7 +984,7 @@ int test_dynelf_puts_hello(void) {
     TEST_ASSERT(strstr(line, "Hello from liric!") != NULL, "output contains greeting");
 
     remove(path);
-    remove("/tmp/liric_test_dynelf_out.txt");
+    remove(out_path);
     lr_session_destroy(bm.session);
     return 0;
 }
@@ -1008,7 +996,7 @@ int test_objfile_large_bss_exe_runs(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    const char *path = "/tmp/liric_test_large_bss_exe";
+    const char *path = test_tmp_path("liric_test_large_bss_exe");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -1038,7 +1026,7 @@ int test_dynelf_readelf_dynamic(void) {
         return 0;
     }
 
-    const char *path = "/tmp/liric_test_dynelf_readelf";
+    const char *path = test_tmp_path("liric_test_dynelf_readelf");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -1084,7 +1072,7 @@ int test_dynelf_ldd_check(void) {
         return 0;
     }
 
-    const char *path = "/tmp/liric_test_dynelf_ldd";
+    const char *path = test_tmp_path("liric_test_dynelf_ldd");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -1114,7 +1102,7 @@ int test_dynelf_complex_helper_adds_libgcc_needed(void) {
         return 0;
     }
 
-    const char *path = "/tmp/liric_test_dynelf_libgcc_needed";
+    const char *path = test_tmp_path("liric_test_dynelf_libgcc_needed");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -1143,7 +1131,7 @@ int test_dynelf_unwind_helper_adds_libgcc_needed(void) {
         return 0;
     }
 
-    const char *path = "/tmp/liric_test_dynelf_unwind_libgcc_needed";
+    const char *path = test_tmp_path("liric_test_dynelf_unwind_libgcc_needed");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -1172,7 +1160,7 @@ int test_dynelf_builtin_intrinsic_stub_runs(void) {
         return 0;
     }
 
-    const char *path = "/tmp/liric_test_dynelf_fshl";
+    const char *path = test_tmp_path("liric_test_dynelf_fshl");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -1208,7 +1196,7 @@ int test_objfile_macho_header(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    FILE *fp = tmpfile();
+    FILE *fp = lr_platform_tmpfile();
     TEST_ASSERT(fp != NULL, "tmpfile");
 
     int rc = lr_emit_object(bm.module, target, fp);
@@ -1259,7 +1247,7 @@ int test_macho_exe_runs(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    const char *path = "/tmp/liric_test_macho_exe";
+    const char *path = test_tmp_path("liric_test_macho_exe");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
@@ -1284,7 +1272,7 @@ int test_macho_exe_codesign_verify(void) {
     const lr_target_t *target = lr_target_host();
     TEST_ASSERT(target != NULL, "host target");
 
-    const char *path = "/tmp/liric_test_macho_codesign";
+    const char *path = test_tmp_path("liric_test_macho_codesign");
     FILE *fp = fopen(path, "wb");
     TEST_ASSERT(fp != NULL, "fopen");
 
