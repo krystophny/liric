@@ -19,10 +19,6 @@ bool lr_bc_is_bitcode(const uint8_t *data, size_t len) {
     return false;
 }
 
-bool lr_bc_parser_available(void) {
-    return true;
-}
-
 /* ---- Layer 1: Bitstream reader ----------------------------------------- */
 
 enum {

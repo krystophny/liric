@@ -83,16 +83,6 @@ typedef struct lr_inst {
     struct lr_inst *next;
 } lr_inst_t;
 
-typedef struct lr_phi_copy {
-    uint32_t dest_vreg;
-    lr_operand_t src_op;
-} lr_phi_copy_t;
-
-typedef struct lr_block_phi_copies {
-    lr_phi_copy_t *copies;
-    uint32_t count;
-} lr_block_phi_copies_t;
-
 typedef struct lr_gep_step {
     bool is_const;
     int64_t const_byte_offset;
@@ -263,7 +253,6 @@ enum {
 bool lr_aggregate_index_path(const lr_type_t *base, const uint32_t *indices,
                              uint32_t num_indices, size_t *byte_offset_out,
                              const lr_type_t **leaf_type_out);
-lr_block_phi_copies_t *lr_build_phi_copies(lr_arena_t *arena, lr_func_t *func);
 uint8_t lr_gep_index_signext_bytes(const lr_operand_t *idx_op);
 bool lr_gep_analyze_step(const lr_type_t *cur_ty, bool first_index,
                          const lr_operand_t *idx_op, lr_gep_step_t *out);

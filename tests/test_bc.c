@@ -384,16 +384,12 @@ static int run_jit_bc_auto(const uint8_t *data, size_t len, const char *fname) {
 }
 
 int test_bc_parse_api_ret_42(void) {
-    if (!lr_bc_parser_available())
-        return 0;
     TEST_ASSERT_EQ(run_jit_bc_api(bc_ret42_data, bc_ret42_len, "f"), 42,
                    "BC API parser ret_42");
     return 0;
 }
 
 int test_bc_parse_auto_loop_phi(void) {
-    if (!lr_bc_parser_available())
-        return 0;
     TEST_ASSERT_EQ(run_jit_bc_auto(bc_loop_data, bc_loop_len, "f"), 55,
                    "BC auto parser loop/phi");
     return 0;
@@ -406,9 +402,6 @@ int test_bc_module_constants_update_global_value_table(void) {
     lr_inst_t *call = NULL;
     const char *callee_name;
     char err[256] = {0};
-
-    if (!lr_bc_parser_available())
-        return 0;
 
     m = lr_parse_bc(bc_modconst_data, bc_modconst_len, err, sizeof(err));
     TEST_ASSERT(m != NULL, "BC parse with module constants succeeds");
@@ -487,9 +480,6 @@ int test_bc_streaming_callback_collects_opcodes(void) {
     char err[256] = {0};
     bc_stream_stats_t stats = {0};
 
-    if (!lr_bc_parser_available())
-        return 0;
-
     arena = lr_arena_create(0);
     TEST_ASSERT(arena != NULL, "arena alloc");
 
@@ -511,9 +501,6 @@ int test_bc_streaming_callback_abort_propagates_error(void) {
     lr_module_t *m;
     char err[256] = {0};
     bc_stream_abort_t state = {0};
-
-    if (!lr_bc_parser_available())
-        return 0;
 
     arena = lr_arena_create(0);
     TEST_ASSERT(arena != NULL, "arena alloc");
@@ -584,9 +571,6 @@ int test_bc_streaming_callback_dump_text_shape(void) {
     char *buf;
     long len;
     size_t nread;
-
-    if (!lr_bc_parser_available())
-        return 0;
 
     arena = lr_arena_create(0);
     TEST_ASSERT(arena != NULL, "arena alloc");
