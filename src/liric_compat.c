@@ -2838,8 +2838,6 @@ typedef struct lc_switch_builder {
     uint32_t case_index;
 } lc_switch_builder_t;
 
-/* ---- Internal desc_to_op (same as session.c) ---- */
-
 /* Forward declaration for safe_undef */
 lc_value_t *lc_value_undef(lc_module_compat_t *mod, lr_type_t *type);
 void lc_create_memcpy(lc_module_compat_t *mod, lr_block_t *b, lr_func_t *f,
@@ -3668,38 +3666,6 @@ lr_operand_desc_t lc_value_to_desc(lc_value_t *val) {
     return d;
 }
 
-static lr_operand_t compat_desc_to_operand(const lr_operand_desc_t *d) {
-    lr_operand_t op;
-    memset(&op, 0, sizeof(op));
-    if (!d) {
-        op.kind = LR_VAL_UNDEF;
-        return op;
-    }
-    op.kind = (lr_operand_kind_t)d->kind;
-    op.type = d->type;
-    op.global_offset = d->global_offset;
-    switch (d->kind) {
-    case LR_OP_KIND_VREG:
-        op.vreg = d->vreg;
-        break;
-    case LR_OP_KIND_IMM_I64:
-        op.imm_i64 = d->imm_i64;
-        break;
-    case LR_OP_KIND_IMM_F64:
-        op.imm_f64 = d->imm_f64;
-        break;
-    case LR_OP_KIND_BLOCK:
-        op.block_id = d->block_id;
-        break;
-    case LR_OP_KIND_GLOBAL:
-        op.global_id = d->global_id;
-        break;
-    default:
-        break;
-    }
-    return op;
-}
-
 static bool compat_operand_equal(const lr_operand_t *a,
                                  const lr_operand_t *b) {
     if (!a || !b)
@@ -3770,8 +3736,8 @@ int lc_value_replace_all_uses_with(lc_value_t *from, lc_value_t *to) {
 
     from_desc = lc_value_to_desc(from);
     to_desc = lc_value_to_desc(to);
-    from_op = compat_desc_to_operand(&from_desc);
-    to_op = compat_desc_to_operand(&to_desc);
+    from_op = lr_operand_from_desc(&from_desc);
+    to_op = lr_operand_from_desc(&to_desc);
     f = compat_owner_func(from);
     if (!f)
         f = compat_owner_func(to);
@@ -5809,7 +5775,7 @@ int lc_const_gep_compute_offset(lr_type_t *base_type,
 
         if (d.kind != LR_OP_KIND_IMM_I64)
             return -1;
-        op = compat_desc_to_operand(&d);
+        op = lr_operand_from_desc(&d);
         if (!lr_gep_analyze_step(cur_ty, i == 0, &op, &step))
             return -1;
         if (!step.is_const)
@@ -7555,8 +7521,8 @@ static void phi_refresh_operands(lc_phi_node_t *phi) {
         memset(&pred, 0, sizeof(pred));
         pred.kind = LR_OP_KIND_BLOCK;
         pred.block_id = phi->incoming_block_ids[i];
-        ops[i * 2u] = compat_desc_to_operand(&src);
-        ops[i * 2u + 1u] = compat_desc_to_operand(&pred);
+        ops[i * 2u] = lr_operand_from_desc(&src);
+        ops[i * 2u + 1u] = lr_operand_from_desc(&pred);
     }
     phi->inst->operands = ops;
     phi->inst->num_operands = n * 2u;

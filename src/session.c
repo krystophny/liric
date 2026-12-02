@@ -331,41 +331,6 @@ static bool operand_is_null_derived(const struct lr_session *s,
     return false;
 }
 
-static lr_operand_t operand_desc_to_operand(const lr_operand_desc_t *d) {
-    lr_operand_t op;
-    memset(&op, 0, sizeof(op));
-    if (!d) {
-        op.kind = LR_VAL_UNDEF;
-        return op;
-    }
-    op.kind = (lr_operand_kind_t)d->kind;
-    op.type = d->type;
-    op.global_offset = d->global_offset;
-    switch (d->kind) {
-    case LR_OP_KIND_VREG:
-        op.vreg = d->vreg;
-        break;
-    case LR_OP_KIND_IMM_I64:
-        op.imm_i64 = d->imm_i64;
-        break;
-    case LR_OP_KIND_IMM_F64:
-        op.imm_f64 = d->imm_f64;
-        break;
-    case LR_OP_KIND_IMM_F128:
-        memcpy(op.imm_f128, d->imm_f128, sizeof(op.imm_f128));
-        break;
-    case LR_OP_KIND_BLOCK:
-        op.block_id = d->block_id;
-        break;
-    case LR_OP_KIND_GLOBAL:
-        op.global_id = d->global_id;
-        break;
-    default:
-        break;
-    }
-    return op;
-}
-
 lr_operand_desc_t lr_operand_imm_f128(const uint8_t bits[16], lr_type_t *type) {
     lr_operand_desc_t d;
     memset(&d, 0, sizeof(d));
@@ -1727,7 +1692,7 @@ static int emit_ir_instruction(struct lr_session *s, const session_inst_desc_t *
             return -1;
         }
         for (i = 0; i < inst->num_operands; i++)
-            ops[i] = operand_desc_to_operand(&inst->operands[i]);
+            ops[i] = lr_operand_from_desc(&inst->operands[i]);
     }
 
     if (inst->op == LR_OP_GEP && inst->num_operands > 1) {

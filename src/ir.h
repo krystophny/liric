@@ -219,6 +219,8 @@ lr_operand_t lr_op_vreg(uint32_t vreg, lr_type_t *type);
 lr_operand_t lr_op_imm_i64(int64_t val, lr_type_t *type);
 lr_operand_t lr_op_imm_f64(double val, lr_type_t *type);
 lr_operand_t lr_op_block(uint32_t id);
+lr_operand_desc_t lr_operand_to_desc(const lr_operand_t *op);
+lr_operand_t lr_operand_from_desc(const lr_operand_desc_t *d);
 lr_operand_t lr_op_global(uint32_t id, lr_type_t *type);
 lr_operand_t lr_op_null(lr_type_t *type);
 uint32_t lr_module_intern_symbol(lr_module_t *m, const char *name);

@@ -2504,49 +2504,6 @@ static bool bc_map_fcmp_pred(uint32_t pred, lr_fcmp_pred_t *out) {
     }
 }
 
-static lr_operand_desc_t bc_operand_to_desc(const lr_operand_t *op) {
-    lr_operand_desc_t desc;
-    memset(&desc, 0, sizeof(desc));
-    if (!op)
-        return desc;
-
-    desc.type = op->type;
-    desc.global_offset = op->global_offset;
-    switch (op->kind) {
-    case LR_VAL_VREG:
-        desc.kind = LR_OP_KIND_VREG;
-        desc.vreg = op->vreg;
-        break;
-    case LR_VAL_IMM_I64:
-        desc.kind = LR_OP_KIND_IMM_I64;
-        desc.imm_i64 = op->imm_i64;
-        break;
-    case LR_VAL_IMM_F64:
-        desc.kind = LR_OP_KIND_IMM_F64;
-        desc.imm_f64 = op->imm_f64;
-        break;
-    case LR_VAL_IMM_F128:
-        desc.kind = LR_OP_KIND_IMM_F128;
-        memcpy(desc.imm_f128, op->imm_f128, sizeof(desc.imm_f128));
-        break;
-    case LR_VAL_BLOCK:
-        desc.kind = LR_OP_KIND_BLOCK;
-        desc.block_id = op->block_id;
-        break;
-    case LR_VAL_GLOBAL:
-        desc.kind = LR_OP_KIND_GLOBAL;
-        desc.global_id = op->global_id;
-        break;
-    case LR_VAL_NULL:
-        desc.kind = LR_OP_KIND_NULL;
-        break;
-    case LR_VAL_UNDEF:
-        desc.kind = LR_OP_KIND_UNDEF;
-        break;
-    }
-    return desc;
-}
-
 static bool bc_emit_inst(bc_decoder_t *d, lr_func_t *func,
                          lr_block_t *block, lr_inst_t *inst) {
     lr_operand_desc_t *op_descs = NULL;
@@ -2567,7 +2524,7 @@ static bool bc_emit_inst(bc_decoder_t *d, lr_func_t *func,
                 return false;
             }
             for (i = 0; i < inst->num_operands; i++)
-                op_descs[i] = bc_operand_to_desc(&inst->operands[i]);
+                op_descs[i] = lr_operand_to_desc(&inst->operands[i]);
         }
 
         desc.op = inst->op;
