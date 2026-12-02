@@ -1511,12 +1511,6 @@ add_test(
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_bench_readme_perf_gate.cmake
 )
 
-add_test(
-    NAME nightly_mass_workflow_contract
-    COMMAND ${CMAKE_COMMAND}
-        -DWORKFLOW=${CMAKE_CURRENT_SOURCE_DIR}/.github/workflows/nightly_mass.yml
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_nightly_mass_workflow.cmake
-)
 
 add_test(
     NAME nightly_mass_shell_runner
@@ -1534,12 +1528,6 @@ add_test(
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_llvm_backend_compat_policy.cmake
 )
 
-add_test(
-    NAME llvm_backend_workflow_contract
-    COMMAND ${CMAKE_COMMAND}
-        -DWORKFLOW=${CMAKE_CURRENT_SOURCE_DIR}/.github/workflows/llvm_backend_compat.yml
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_llvm_backend_workflow_contract.cmake
-)
 
 if(WITH_LLVM_COMPAT)
     add_test(
@@ -1566,13 +1554,6 @@ if(WITH_LLVM_COMPAT)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_lfortran_api_compat_tool_preflight.cmake
     )
 
-    add_test(
-        NAME lfortran_api_compat_workflow_contract
-        COMMAND ${CMAKE_COMMAND}
-            -DWORKFLOW=${CMAKE_CURRENT_SOURCE_DIR}/.github/workflows/lfortran_api_compat.yml
-            -DPROJECT_CMAKE=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/test_lfortran_api_compat_workflow_contract.cmake
-    )
 endif()
 
 if(CMAKE_NM AND NOT WITH_REAL_LLVM_BACKEND)

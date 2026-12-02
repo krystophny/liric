@@ -1,79 +1,48 @@
+# One fast check on a GitHub-hosted runner. The merge gate is local. Pushes to
+# main run it too, because caches saved there are the ones pull requests and
+# merge groups can restore.
 name: CI
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
     branches:
       - main
+  merge_group:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            label: linux-x86_64
-          - os: ubuntu-24.04-arm
-            label: linux-arm64
-          - os: macos-14
-            label: macos-arm64
-    runs-on: ${{ matrix.os }}
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Print host info
-        run: |
-          uname -a
-          uname -m
-
-      - name: Install QEMU user-mode (Linux)
-        if: runner.os == 'Linux'
+      - name: Install build tools and QEMU user-mode
         run: |
           sudo apt-get update
-          sudo apt-get install -y qemu-user
+          sudo apt-get install -y ninja-build ccache qemu-user
 
-      - name: Configure
-        run: cmake -S . -B build -G Ninja
-
-      - name: Build
-        run: cmake --build build -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-
-  riscv64-qemu-linux:
-    runs-on: ubuntu-latest
-    name: riscv64-qemu-linux
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Install QEMU user-mode
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y qemu-user
-
-      - name: Configure
-        run: cmake -S . -B build -G Ninja
-
-      - name: Build
-        run: cmake --build build -j"$(nproc)"
-
-      - name: RISC-V 64 QEMU tests
-        run: ctest --test-dir build -R riscv64 --output-on-failure
-
-  platform-intrinsics-shape:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Compiler cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ hashFiles('CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ hashFiles('CMakeLists.txt') }}-
+            ccache-
 
       - name: Validate platform intrinsic matrix shape
         run: |
@@ -94,3 +63,14 @@ jobs:
           cc -std=c11 -Wall -Wextra -Wpedantic -Werror -Isrc -fsyntax-only \
             -DLR_PLATFORM_SKIP_HOST_BLOB_CHECK \
             -D_WIN32 -D_M_ARM64 src/platform/platform_intrinsics.c
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      # The suite runs in about 15 s. With QEMU installed it includes the
+      # cross-architecture cases.
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
