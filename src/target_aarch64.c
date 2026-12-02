@@ -1,6 +1,5 @@
 #include "target_aarch64.h"
 #include "target_common.h"
-#include "target_shared.h"
 #include "objfile.h"
 #include <limits.h>
 #include <math.h>
@@ -71,15 +70,6 @@ static size_t align_up_size(size_t value, size_t align) {
     if (align <= 1)
         return value;
     return ((value + align - 1) / align) * align;
-}
-
-static bool is_fp_abi_type(const lr_type_t *type) {
-    return type &&
-           (type->kind == LR_TYPE_FLOAT || type->kind == LR_TYPE_DOUBLE);
-}
-
-static uint8_t fp_abi_size(const lr_type_t *type) {
-    return (type && type->kind == LR_TYPE_FLOAT) ? 4 : 8;
 }
 
 static void invalidate_cached_reg_a64(a64_compile_ctx_t *ctx, uint8_t reg) {
@@ -508,42 +498,6 @@ static void emit_store_slot(a64_compile_ctx_t *ctx, uint32_t vreg, uint8_t reg) 
     set_cached_reg_vreg_a64(ctx, reg, vreg);
 }
 
-static bool is_symbol_defined_in_module(lr_module_t *mod, const char *name) {
-    for (lr_func_t *f = mod->first_func; f; f = f->next) {
-        if (f->first_block && strcmp(f->name, name) == 0)
-            return true;
-    }
-    for (lr_global_t *g = mod->first_global; g; g = g->next) {
-        if (!g->is_external && g->name && strcmp(g->name, name) == 0)
-            return true;
-    }
-    return false;
-}
-
-static bool call_signature_matches_func(const lr_inst_t *call_inst,
-                                        const lr_func_t *func) {
-    uint32_t num_args = 0;
-    if (!call_inst || !func)
-        return false;
-    if (call_inst->op != LR_OP_CALL)
-        return false;
-    if (func->ret_type != call_inst->type)
-        return false;
-    num_args = call_inst->num_operands > 0 ? call_inst->num_operands - 1u : 0u;
-    if (func->vararg) {
-        if (num_args < func->num_params)
-            return false;
-    } else if (func->num_params != num_args) {
-        return false;
-    }
-    for (uint32_t i = 0; i < func->num_params; i++) {
-        const lr_operand_t *arg = &call_inst->operands[i + 1u];
-        if (!func->param_types || func->param_types[i] != arg->type)
-            return false;
-    }
-    return true;
-}
-
 static lr_func_t *find_module_function_for_call(a64_compile_ctx_t *cc,
                                                 const char *name) {
     lr_func_t *best = NULL;
@@ -554,7 +508,7 @@ static lr_func_t *find_module_function_for_call(a64_compile_ctx_t *cc,
         int score = 0;
         if (!f->name || strcmp(f->name, name) != 0)
             continue;
-        if (!call_signature_matches_func(cc->current_inst, f))
+        if (!lr_call_matches_func(cc->current_inst, f))
             continue;
         if (f->first_block)
             score += 4;
@@ -602,7 +556,7 @@ static bool direct_call_uses_external_fp_abi(
         if (callee_op->global_id < cc->sym_count && cc->sym_funcs)
             callee_func = cc->sym_funcs[callee_op->global_id];
         if (callee_func &&
-            !call_signature_matches_func(cc->current_inst, callee_func)) {
+            !lr_call_matches_func(cc->current_inst, callee_func)) {
             callee_func = NULL;
         }
         if (sym_name) {
@@ -634,14 +588,14 @@ static bool direct_call_uses_external_fp_abi(
         }
         if (callee_op->global_id < cc->sym_count) {
             if (sym_name)
-                sym_defined = is_symbol_defined_in_module(cc->mod, sym_name);
+                sym_defined = lr_target_module_defines_symbol(cc->mod, sym_name);
             return !sym_defined;
         }
         {
             if (!sym_name)
                 return call_external_abi;
             callee_func = find_module_function_for_call(cc, sym_name);
-            sym_defined = is_symbol_defined_in_module(cc->mod, sym_name);
+            sym_defined = lr_target_module_defines_symbol(cc->mod, sym_name);
             if (callee_func) {
                 bool callee_vararg = callee_func->vararg || call_vararg;
                 if (out_vararg)
@@ -749,26 +703,6 @@ static a64_int_cmp_intrinsic_kind_t classify_llvm_int_cmp_intrinsic(const char *
     return A64_INT_CMP_INTRIN_NONE;
 }
 
-static uint8_t int_type_width_bits(const lr_type_t *type) {
-    size_t fallback_bits = 64;
-    if (!type)
-        return (uint8_t)fallback_bits;
-    switch (type->kind) {
-    case LR_TYPE_I1:  return 1;
-    case LR_TYPE_I8:  return 8;
-    case LR_TYPE_I16: return 16;
-    case LR_TYPE_I32: return 32;
-    case LR_TYPE_I64: return 64;
-    case LR_TYPE_PTR: return 64;
-    default:
-        break;
-    }
-    fallback_bits = lr_type_size(type) * 8;
-    if (fallback_bits == 0 || fallback_bits > 64)
-        fallback_bits = 64;
-    return (uint8_t)fallback_bits;
-}
-
 static bool icmp_pred_is_signed(lr_icmp_pred_t pred) {
     return pred == LR_ICMP_SGT || pred == LR_ICMP_SGE ||
            pred == LR_ICMP_SLT || pred == LR_ICMP_SLE;
@@ -861,7 +795,7 @@ static void emit_load_operand(a64_compile_ctx_t *ctx,
         if (op->global_id < ctx->sym_count)
             defined = ctx->sym_defined[op->global_id] != 0;
         else
-            defined = is_symbol_defined_in_module(ctx->mod, sym_name);
+            defined = lr_target_module_defines_symbol(ctx->mod, sym_name);
         uint32_t sym_idx = lr_obj_ensure_symbol(ctx->obj_ctx, sym_name,
                                                  false, 0, 0);
         size_t adrp_off = ctx->pos;
@@ -1493,9 +1427,9 @@ static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
             emit_vreg_data_addr_a64(cc, &dt->ops[0], A64_X9);
             emit_fp_load(cc->buf, &cc->pos, cc->buflen, A64_D0, A64_X9, 0, 4);
             emit_fp_load(cc->buf, &cc->pos, cc->buflen, A64_D1, A64_X9, 4, 4);
-        } else if (cc->func_uses_fp_abi && is_fp_abi_type(ctx->ret_type)) {
+        } else if (cc->func_uses_fp_abi && lr_target_is_fp_abi_type(ctx->ret_type)) {
             emit_load_fp_operand(cc, &dt->ops[0], A64_D0,
-                                 fp_abi_size(ctx->ret_type));
+                                 lr_target_fp_abi_size(ctx->ret_type));
         } else {
             emit_load_operand(cc, &dt->ops[0], A64_X9);
             emit_mov_reg(cc->buf, &cc->pos, cc->buflen, A64_X0, A64_X9,
@@ -1661,9 +1595,9 @@ static int aarch64_compile_begin(void **compile_ctx,
             uint32_t fp_used_local = 0;
             for (uint32_t i = 0; i < num_params; i++) {
                 const lr_type_t *pty = param_types_local ? param_types_local[i] : NULL;
-                if (is_fp_abi_type(pty) && fp_used_local < 8) {
+                if (lr_target_is_fp_abi_type(pty) && fp_used_local < 8) {
                     fp_used_local++;
-                } else if (!is_fp_abi_type(pty) && gp_used_local < 8) {
+                } else if (!lr_target_is_fp_abi_type(pty) && gp_used_local < 8) {
                     gp_used_local++;
                 } else {
                     stack_used++;
@@ -1706,7 +1640,7 @@ static int aarch64_compile_begin(void **compile_ctx,
                 emit_fp_store(cc->buf, &cc->pos, cc->buflen,
                               param_fp_regs[fp_used + 1], A64_FP, off + 8, 8);
                 fp_used += 2;
-            } else if (is_fp_abi_type(pty) && fp_used < 8) {
+            } else if (lr_target_is_fp_abi_type(pty) && fp_used < 8) {
                 if (getenv("LIRIC_DBG_A64_PARAMS")) {
                     fprintf(stderr,
                             "[a64 param] func=%s idx=%u vreg=%u src=fpr%u ty=%d\n",
@@ -1716,9 +1650,9 @@ static int aarch64_compile_begin(void **compile_ctx,
                 }
                 emit_store_fp_slot(cc, param_vregs[i],
                                    param_fp_regs[fp_used],
-                                   fp_abi_size(pty));
+                                   lr_target_fp_abi_size(pty));
                 fp_used++;
-            } else if (!is_fp_abi_type(pty) && gp_used < 8) {
+            } else if (!lr_target_is_fp_abi_type(pty) && gp_used < 8) {
                 if (getenv("LIRIC_DBG_A64_PARAMS")) {
                     fprintf(stderr,
                             "[a64 param] func=%s idx=%u vreg=%u src=gpr%u ty=%d\n",
@@ -1730,8 +1664,8 @@ static int aarch64_compile_begin(void **compile_ctx,
                 gp_used++;
             } else {
                 int32_t caller_off = 16 + (int32_t)(stack_used * 8u);
-                if (is_fp_abi_type(pty)) {
-                    uint8_t fsize = fp_abi_size(pty);
+                if (lr_target_is_fp_abi_type(pty)) {
+                    uint8_t fsize = lr_target_fp_abi_size(pty);
                     emit_fp_load(cc->buf, &cc->pos, cc->buflen,
                                  FP_SCRATCH0, A64_FP, caller_off, fsize);
                     emit_store_fp_slot(cc, param_vregs[i], FP_SCRATCH0,
@@ -2008,8 +1942,8 @@ static int aarch64_compile_emit(void *compile_ctx,
            wrong high bits.  Sign-extend signed operands narrower than the
            operation width first (e.g. mod(-32767_i16, 17) -> -8, not 10). */
         if (!is_unsigned) {
-            uint8_t w0 = int_type_width_bits(ops[0].type);
-            uint8_t w1 = int_type_width_bits(ops[1].type);
+            uint8_t w0 = lr_type_int_width_bits(ops[0].type);
+            uint8_t w1 = lr_type_int_width_bits(ops[1].type);
             uint8_t opw = is64 ? 64u : 32u;
             if (w0 > 0 && w0 < opw) {
                 uint8_t sh = (uint8_t)(64 - w0);
@@ -2046,7 +1980,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         emit_load_operand(cc, &ops[1], A64_X10);
         bool is64 = lr_type_size(desc->type) > 4;
         if (desc->op == LR_OP_ASHR) {
-            uint8_t lhs_width = int_type_width_bits(ops[0].type);
+            uint8_t lhs_width = lr_type_int_width_bits(ops[0].type);
             uint8_t op_width = is64 ? 64u : 32u;
             if (lhs_width > 0 && lhs_width < op_width) {
                 uint8_t shift = (uint8_t)(64u - lhs_width);
@@ -2079,7 +2013,7 @@ static int aarch64_compile_emit(void *compile_ctx,
         uint8_t ibits;
         emit_load_operand(cc, &ops[0], A64_X9);
         emit_load_operand(cc, &ops[1], A64_X10);
-        ibits = int_type_width_bits(ops[0].type);
+        ibits = lr_type_int_width_bits(ops[0].type);
         if (ibits > 0 && ibits < 32) {
             uint8_t shift = (uint8_t)(64u - ibits);
             emit_move_imm_ctx(cc, A64_X11, (int64_t)shift, true);
@@ -2320,7 +2254,7 @@ static int aarch64_compile_emit(void *compile_ctx,
     }
     case LR_OP_SEXT: {
         emit_load_operand(cc, &ops[0], A64_X9);
-        uint8_t src_bits = int_type_width_bits(ops[0].type);
+        uint8_t src_bits = lr_type_int_width_bits(ops[0].type);
         if (src_bits > 0 && src_bits < 64) {
             uint8_t shift = (uint8_t)(64 - src_bits);
             emit_move_imm_ctx(cc, A64_X10, (int64_t)shift, true);
@@ -2334,7 +2268,7 @@ static int aarch64_compile_emit(void *compile_ctx,
     }
     case LR_OP_ZEXT: {
         emit_load_operand(cc, &ops[0], A64_X9);
-        uint8_t src_bits = int_type_width_bits(ops[0].type);
+        uint8_t src_bits = lr_type_int_width_bits(ops[0].type);
         if (src_bits > 0 && src_bits < 64) {
             uint8_t shift = (uint8_t)(64 - src_bits);
             emit_move_imm_ctx(cc, A64_X10, (int64_t)shift, true);
@@ -2348,7 +2282,7 @@ static int aarch64_compile_emit(void *compile_ctx,
     }
     case LR_OP_TRUNC: {
         emit_load_operand(cc, &ops[0], A64_X9);
-        uint8_t dst_bits = int_type_width_bits(desc->type);
+        uint8_t dst_bits = lr_type_int_width_bits(desc->type);
         if (dst_bits > 0 && dst_bits < 64) {
             uint8_t shift = (uint8_t)(64 - dst_bits);
             emit_move_imm_ctx(cc, A64_X10, (int64_t)shift, true);
@@ -2400,7 +2334,7 @@ static int aarch64_compile_emit(void *compile_ctx,
                          desc->type->kind == LR_TYPE_FLOAT) ? 4 : 8;
         emit_load_operand(cc, &ops[0], A64_X9);
         {
-            uint8_t src_bits = int_type_width_bits(ops[0].type);
+            uint8_t src_bits = lr_type_int_width_bits(ops[0].type);
             if (src_bits > 0 && src_bits < 64) {
                 uint8_t shift = (uint8_t)(64 - src_bits);
                 emit_move_imm_ctx(cc, A64_X10, (int64_t)shift, true);
