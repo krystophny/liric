@@ -1433,3 +1433,238 @@ lr_stub_llvm_is_fpclass_f64_begin:
     snez a0, t2
     ret
 lr_stub_llvm_is_fpclass_f64_end:
+
+# --- ctpop/ctlz/cttz (bit counts); ctlz(0) and cttz(0) are the bit width ---
+
+.globl lr_stub_llvm_ctpop_i8_begin
+.globl lr_stub_llvm_ctpop_i8_end
+lr_stub_llvm_ctpop_i8_begin:
+    andi a0, a0, 0xff
+    li t0, 0
+1:
+    beqz a0, 2f
+    addi t1, a0, -1
+    and a0, a0, t1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_ctpop_i8_end:
+
+.globl lr_stub_llvm_ctpop_i16_begin
+.globl lr_stub_llvm_ctpop_i16_end
+lr_stub_llvm_ctpop_i16_begin:
+    slli a0, a0, 48
+    srli a0, a0, 48
+    li t0, 0
+1:
+    beqz a0, 2f
+    addi t1, a0, -1
+    and a0, a0, t1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_ctpop_i16_end:
+
+.globl lr_stub_llvm_ctpop_i32_begin
+.globl lr_stub_llvm_ctpop_i32_end
+lr_stub_llvm_ctpop_i32_begin:
+    slli a0, a0, 32
+    srli a0, a0, 32
+    li t0, 0
+1:
+    beqz a0, 2f
+    addi t1, a0, -1
+    and a0, a0, t1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_ctpop_i32_end:
+
+.globl lr_stub_llvm_ctpop_i64_begin
+.globl lr_stub_llvm_ctpop_i64_end
+lr_stub_llvm_ctpop_i64_begin:
+    li t0, 0
+1:
+    beqz a0, 2f
+    addi t1, a0, -1
+    and a0, a0, t1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_ctpop_i64_end:
+
+.globl lr_stub_llvm_ctlz_i8_begin
+.globl lr_stub_llvm_ctlz_i8_end
+lr_stub_llvm_ctlz_i8_begin:
+    andi a0, a0, 0xff
+    li t0, 64
+    beqz a0, 2f
+    li t0, 0
+1:
+    bltz a0, 2f
+    slli a0, a0, 1
+    addi t0, t0, 1
+    j 1b
+2:
+    addi a0, t0, -56
+    ret
+lr_stub_llvm_ctlz_i8_end:
+
+.globl lr_stub_llvm_ctlz_i16_begin
+.globl lr_stub_llvm_ctlz_i16_end
+lr_stub_llvm_ctlz_i16_begin:
+    slli a0, a0, 48
+    srli a0, a0, 48
+    li t0, 64
+    beqz a0, 2f
+    li t0, 0
+1:
+    bltz a0, 2f
+    slli a0, a0, 1
+    addi t0, t0, 1
+    j 1b
+2:
+    addi a0, t0, -48
+    ret
+lr_stub_llvm_ctlz_i16_end:
+
+.globl lr_stub_llvm_ctlz_i32_begin
+.globl lr_stub_llvm_ctlz_i32_end
+lr_stub_llvm_ctlz_i32_begin:
+    slli a0, a0, 32
+    srli a0, a0, 32
+    li t0, 64
+    beqz a0, 2f
+    li t0, 0
+1:
+    bltz a0, 2f
+    slli a0, a0, 1
+    addi t0, t0, 1
+    j 1b
+2:
+    addi a0, t0, -32
+    ret
+lr_stub_llvm_ctlz_i32_end:
+
+.globl lr_stub_llvm_ctlz_i64_begin
+.globl lr_stub_llvm_ctlz_i64_end
+lr_stub_llvm_ctlz_i64_begin:
+    li t0, 64
+    beqz a0, 2f
+    li t0, 0
+1:
+    bltz a0, 2f
+    slli a0, a0, 1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_ctlz_i64_end:
+
+.globl lr_stub_llvm_cttz_i8_begin
+.globl lr_stub_llvm_cttz_i8_end
+lr_stub_llvm_cttz_i8_begin:
+    andi a0, a0, 0xff
+    li t0, 8
+    beqz a0, 2f
+    li t0, 0
+1:
+    andi t1, a0, 1
+    bnez t1, 2f
+    srli a0, a0, 1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_cttz_i8_end:
+
+.globl lr_stub_llvm_cttz_i16_begin
+.globl lr_stub_llvm_cttz_i16_end
+lr_stub_llvm_cttz_i16_begin:
+    slli a0, a0, 48
+    srli a0, a0, 48
+    li t0, 16
+    beqz a0, 2f
+    li t0, 0
+1:
+    andi t1, a0, 1
+    bnez t1, 2f
+    srli a0, a0, 1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_cttz_i16_end:
+
+.globl lr_stub_llvm_cttz_i32_begin
+.globl lr_stub_llvm_cttz_i32_end
+lr_stub_llvm_cttz_i32_begin:
+    slli a0, a0, 32
+    srli a0, a0, 32
+    li t0, 32
+    beqz a0, 2f
+    li t0, 0
+1:
+    andi t1, a0, 1
+    bnez t1, 2f
+    srli a0, a0, 1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_cttz_i32_end:
+
+.globl lr_stub_llvm_cttz_i64_begin
+.globl lr_stub_llvm_cttz_i64_end
+lr_stub_llvm_cttz_i64_begin:
+    li t0, 64
+    beqz a0, 2f
+    li t0, 0
+1:
+    andi t1, a0, 1
+    bnez t1, 2f
+    srli a0, a0, 1
+    addi t0, t0, 1
+    j 1b
+2:
+    mv a0, t0
+    ret
+lr_stub_llvm_cttz_i64_end:
+
+.globl lr_stub_llvm_objectsize_i32_begin
+.globl lr_stub_llvm_objectsize_i32_end
+lr_stub_llvm_objectsize_i32_begin:
+    li a0, -1
+    ret
+lr_stub_llvm_objectsize_i32_end:
+
+.globl lr_stub_llvm_objectsize_i64_begin
+.globl lr_stub_llvm_objectsize_i64_end
+lr_stub_llvm_objectsize_i64_begin:
+    li a0, -1
+    ret
+lr_stub_llvm_objectsize_i64_end:
+
+.globl lr_stub_llvm_lifetime_start_begin
+.globl lr_stub_llvm_lifetime_start_end
+lr_stub_llvm_lifetime_start_begin:
+    ret
+lr_stub_llvm_lifetime_start_end:
+
+.globl lr_stub_llvm_lifetime_end_begin
+.globl lr_stub_llvm_lifetime_end_end
+lr_stub_llvm_lifetime_end_begin:
+    ret
+lr_stub_llvm_lifetime_end_end:

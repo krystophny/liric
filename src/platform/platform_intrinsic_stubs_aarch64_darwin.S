@@ -1420,6 +1420,54 @@ _lr_stub_llvm_cttz_i64_begin:
     ret
 _lr_stub_llvm_cttz_i64_end:
 
+// --- ctlz (count leading zeros); ctlz(0) is the bit width ---
+
+.globl _lr_stub_llvm_ctlz_i8_begin
+.globl _lr_stub_llvm_ctlz_i8_end
+_lr_stub_llvm_ctlz_i8_begin:
+    and w0, w0, #0xff
+    clz w0, w0
+    sub w0, w0, #24
+    ret
+_lr_stub_llvm_ctlz_i8_end:
+
+.globl _lr_stub_llvm_ctlz_i16_begin
+.globl _lr_stub_llvm_ctlz_i16_end
+_lr_stub_llvm_ctlz_i16_begin:
+    and w0, w0, #0xffff
+    clz w0, w0
+    sub w0, w0, #16
+    ret
+_lr_stub_llvm_ctlz_i16_end:
+
+.globl _lr_stub_llvm_ctlz_i32_begin
+.globl _lr_stub_llvm_ctlz_i32_end
+_lr_stub_llvm_ctlz_i32_begin:
+    clz w0, w0
+    ret
+_lr_stub_llvm_ctlz_i32_end:
+
+.globl _lr_stub_llvm_ctlz_i64_begin
+.globl _lr_stub_llvm_ctlz_i64_end
+_lr_stub_llvm_ctlz_i64_begin:
+    clz x0, x0
+    ret
+_lr_stub_llvm_ctlz_i64_end:
+
+.globl _lr_stub_llvm_objectsize_i32_begin
+.globl _lr_stub_llvm_objectsize_i32_end
+_lr_stub_llvm_objectsize_i32_begin:
+    mov w0, #-1
+    ret
+_lr_stub_llvm_objectsize_i32_end:
+
+.globl _lr_stub_llvm_objectsize_i64_begin
+.globl _lr_stub_llvm_objectsize_i64_end
+_lr_stub_llvm_objectsize_i64_begin:
+    mov x0, #-1
+    ret
+_lr_stub_llvm_objectsize_i64_end:
+
 // --- fshl (funnel shift left): (a << amt) | (b >> (width - amt)) ---
 // w0=hi, w1=lo, w2=amt for i8/i16/i32; x0,x1,x2 for i64
 
