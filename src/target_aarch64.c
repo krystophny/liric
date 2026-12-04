@@ -1763,6 +1763,20 @@ static int aarch64_compile_emit(void *compile_ctx,
     case LR_OP_STORE: {
         emit_load_operand(cc, &ops[1], A64_X10);
         size_t store_sz = lr_type_size(ops[0].type);
+        bool widen_i1 = false;
+        /* As on x86-64: an i1 value stored into a wider declared slot (a
+           comparison result initialising a four-byte LOGICAL element) fills
+           the whole slot, otherwise its upper bytes keep stack garbage and a
+           .false. element reads back as .true.. The value is masked to its
+           low bit, so the widened bytes are canonical. */
+        if (desc->type != NULL && ops[0].type != NULL &&
+            ops[0].type->kind == LR_TYPE_I1) {
+            size_t slot_sz = lr_type_size(desc->type);
+            if (slot_sz > store_sz && slot_sz <= 8) {
+                store_sz = slot_sz;
+                widen_i1 = true;
+            }
+        }
         if (store_sz == 0)
             store_sz = 8;
         if (store_sz > 8) {
@@ -1779,6 +1793,11 @@ static int aarch64_compile_emit(void *compile_ctx,
             break;
         }
         emit_load_operand(cc, &ops[0], A64_X9);
+        if (widen_i1) {
+            emit_move_imm_ctx(cc, A64_X11, 1, true);
+            lr_target_emit_u32(cc->buf, &cc->pos, cc->buflen,
+                     enc_logic_reg(0x8A000000u, true, A64_X9, A64_X9, A64_X11));
+        }
         emit_store(cc->buf, &cc->pos, cc->buflen, A64_X9, A64_X10, 0,
                    (uint8_t)store_sz);
         break;

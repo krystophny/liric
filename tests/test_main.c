@@ -219,6 +219,7 @@ int test_session_direct_llvm_mode_stream_contract(void);
 int test_session_direct_llvm_forward_ref_lookup_contract(void);
 int test_session_direct_forward_ref_lookup_contract(void);
 int test_session_direct_forward_double_return(void);
+int test_session_direct_i1_store_fills_declared_slot(void);
 int test_session_direct_forward_global_lookup_contract(void);
 int test_session_explicit_backend_overrides_env(void);
 int test_session_stream_stencil_no_ir_fallback(void);
@@ -553,6 +554,7 @@ int main(void) {
     RUN_TEST(test_session_direct_llvm_forward_ref_lookup_contract);
     RUN_TEST(test_session_direct_forward_ref_lookup_contract);
     RUN_TEST(test_session_direct_forward_double_return);
+    RUN_TEST(test_session_direct_i1_store_fills_declared_slot);
     RUN_TEST(test_session_direct_forward_global_lookup_contract);
     RUN_TEST(test_session_explicit_backend_overrides_env);
     RUN_TEST(test_session_stream_stencil_no_ir_fallback);
