@@ -848,6 +848,57 @@ int test_session_direct_forward_double_return(void) {
     return 0;
 }
 
+/* An i1 comparison result stored into a slot declared i32 (a LOGICAL
+   element) fills all four bytes, so a .false. reads back as 0. */
+int test_session_direct_i1_store_fills_declared_slot(void) {
+    lr_session_config_t cfg = {0};
+    lr_error_t err = {0};
+    lr_session_t *s = NULL;
+    lr_type_t *i32 = NULL;
+    uint32_t slot, cmp, loaded;
+    lr_inst_desc_t d;
+    lr_operand_desc_t ops[2];
+    int rc;
+    void *addr = NULL;
+    typedef int (*fn_t)(void);
+    fn_t fn = NULL;
+
+    cfg.mode = LR_MODE_DIRECT;
+    cfg.backend = LR_SESSION_BACKEND_ISEL;
+    s = lr_session_create(&cfg, &err);
+    TEST_ASSERT(s != NULL, "session create");
+    i32 = lr_type_i32_s(s);
+
+    rc = lr_session_func_begin(s, "session_i1_store_slot", i32, NULL, 0,
+                               false, &err);
+    TEST_ASSERT_EQ(rc, 0, "func begin");
+    rc = lr_session_set_block(s, lr_session_block(s), &err);
+    TEST_ASSERT_EQ(rc, 0, "set block");
+    slot = lr_emit_alloca(s, i32);
+    lr_emit_store(s, LR_IMM(-1, i32), LR_VREG(slot, lr_type_ptr_s(s)));
+    cmp = lr_emit_icmp(s, LR_CMP_EQ, LR_IMM(1, i32), LR_IMM(2, i32));
+    memset(&d, 0, sizeof(d));
+    ops[0] = LR_VREG(cmp, lr_type_i1_s(s));
+    ops[1] = LR_VREG(slot, lr_type_ptr_s(s));
+    d.op = LR_OP_STORE;
+    d.type = i32;
+    d.operands = ops;
+    d.num_operands = 2;
+    lr_session_emit(s, &d, NULL);
+    loaded = lr_emit_load(s, i32, LR_VREG(slot, lr_type_ptr_s(s)));
+    lr_emit_ret(s, LR_VREG(loaded, i32));
+    rc = lr_session_func_end(s, NULL, &err);
+    TEST_ASSERT_EQ(rc, 0, "func end");
+
+    addr = lr_session_lookup(s, "session_i1_store_slot");
+    TEST_ASSERT(addr != NULL, "lookup");
+    fn_ptr_cast(&fn, addr);
+    TEST_ASSERT_EQ(fn(), 0, "false fills the whole slot");
+
+    lr_session_destroy(s);
+    return 0;
+}
+
 int test_session_direct_forward_global_lookup_contract(void) {
     lr_session_config_t cfg = {0};
     lr_error_t err = {0};
