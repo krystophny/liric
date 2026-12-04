@@ -1111,7 +1111,10 @@ static int a64_flush_deferred_terminator(a64_direct_ctx_t *ctx) {
             emit_vreg_data_addr_a64(cc, &dt->ops[0], A64_X9);
             emit_fp_load(cc->buf, &cc->pos, cc->buflen, A64_D0, A64_X9, 0, 4);
             emit_fp_load(cc->buf, &cc->pos, cc->buflen, A64_D1, A64_X9, 4, 4);
-        } else if (cc->func_uses_fp_abi && lr_target_is_fp_abi_type(ctx->ret_type)) {
+        } else if (lr_target_is_fp_abi_type(ctx->ret_type)) {
+            /* FP scalar returns always go in d0, for internal and external
+               callees alike: a call compiled before its callee's definition,
+               or an indirect call, cannot know the callee's ABI flag. */
             emit_load_fp_operand(cc, &dt->ops[0], A64_D0,
                                  lr_target_fp_abi_size(ctx->ret_type));
         } else {
@@ -2396,7 +2399,8 @@ static int aarch64_compile_emit(void *compile_ctx,
 
         invalidate_cached_gprs_a64(cc);
         if (desc->type && desc->type->kind != LR_TYPE_VOID) {
-            bool ret_fp = use_fp_abi && desc->type &&
+            /* Every callee returns an FP scalar in d0, see LR_OP_RET. */
+            bool ret_fp = desc->type &&
                           (desc->type->kind == LR_TYPE_FLOAT ||
                            desc->type->kind == LR_TYPE_DOUBLE);
             if (a64_is_complex16(desc->type)) {

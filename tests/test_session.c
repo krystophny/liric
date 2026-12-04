@@ -787,6 +787,67 @@ int test_session_direct_forward_ref_lookup_contract(void) {
     return 0;
 }
 
+/* A call compiled before its callee's definition reads a double result from
+   the register the internal-ABI callee writes it to. */
+int test_session_direct_forward_double_return(void) {
+    lr_session_config_t cfg = {0};
+    lr_error_t err = {0};
+    lr_session_t *s = NULL;
+    lr_type_t *i32 = NULL;
+    lr_type_t *f64 = NULL;
+    lr_type_t *ptr = NULL;
+    uint32_t callee_sym;
+    uint32_t call_vreg;
+    uint32_t twice_vreg;
+    uint32_t int_vreg;
+    int rc = -1;
+    void *caller_addr = NULL;
+    typedef int (*fn_t)(void);
+    fn_t fn = NULL;
+
+    cfg.mode = LR_MODE_DIRECT;
+    cfg.backend = LR_SESSION_BACKEND_ISEL;
+    s = lr_session_create(&cfg, &err);
+    TEST_ASSERT(s != NULL, "session create");
+
+    i32 = lr_type_i32_s(s);
+    f64 = lr_type_f64_s(s);
+    ptr = lr_type_ptr_s(s);
+    TEST_ASSERT(i32 != NULL && f64 != NULL && ptr != NULL, "types");
+
+    rc = lr_session_func_begin(s, "session_forward_double_caller",
+                               i32, NULL, 0, false, &err);
+    TEST_ASSERT_EQ(rc, 0, "caller func begin");
+    rc = lr_session_set_block(s, lr_session_block(s), &err);
+    TEST_ASSERT_EQ(rc, 0, "caller set block");
+    callee_sym = lr_session_intern(s, "session_forward_double_callee");
+    call_vreg = lr_emit_call(s, f64, LR_GLOBAL(callee_sym, ptr), NULL, 0);
+    twice_vreg = lr_emit_fmul(s, f64, LR_VREG(call_vreg, f64),
+                              LR_IMM_F(2.0, f64));
+    int_vreg = lr_emit_fptosi(s, i32, LR_VREG(twice_vreg, f64));
+    lr_emit_ret(s, LR_VREG(int_vreg, i32));
+    rc = lr_session_func_end(s, NULL, &err);
+    TEST_ASSERT_EQ(rc, 0, "caller func end");
+
+    rc = lr_session_func_begin(s, "session_forward_double_callee",
+                               f64, NULL, 0, false, &err);
+    TEST_ASSERT_EQ(rc, 0, "callee func begin");
+    rc = lr_session_set_block(s, lr_session_block(s), &err);
+    TEST_ASSERT_EQ(rc, 0, "callee set block");
+    lr_emit_ret(s, LR_IMM_F(2.5, f64));
+    rc = lr_session_func_end(s, NULL, &err);
+    TEST_ASSERT_EQ(rc, 0, "callee func end");
+
+    caller_addr = lr_session_lookup(s, "session_forward_double_caller");
+    TEST_ASSERT(caller_addr != NULL, "caller lookup");
+    fn_ptr_cast(&fn, caller_addr);
+    TEST_ASSERT(fn != NULL, "cast caller");
+    TEST_ASSERT_EQ(fn(), 5, "caller doubles the callee's 2.5");
+
+    lr_session_destroy(s);
+    return 0;
+}
+
 int test_session_direct_forward_global_lookup_contract(void) {
     lr_session_config_t cfg = {0};
     lr_error_t err = {0};
