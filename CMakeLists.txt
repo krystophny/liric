@@ -147,7 +147,7 @@ endif()
 include(FetchContent)
 FetchContent_Declare(openlibm
     GIT_REPOSITORY https://github.com/JuliaMath/openlibm.git
-    GIT_TAG        v0.8.5
+    GIT_TAG        v0.8.8
     GIT_SHALLOW    TRUE
 )
 # OpenLibm uses Make, not CMake; populate without configuring.
@@ -269,7 +269,7 @@ option(WITH_SLEEF "Build with SLEEF SIMD math library" ON)
 if(WITH_SLEEF)
     FetchContent_Declare(sleef
         GIT_REPOSITORY https://github.com/shibatch/sleef.git
-        GIT_TAG        3.7
+        GIT_TAG        3.9.0
         GIT_SHALLOW    TRUE
     )
     set(SLEEF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
